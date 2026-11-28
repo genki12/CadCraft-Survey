@@ -1,0 +1,234 @@
+//! Import Points window (Insert ▸ Import Points…): survey points from a text file as
+//! `Point, Northing, Easting, Elevation, Description` or `Point, Latitude, Longitude, Elevation,
+//! Description`, through the engine's POINTIMPORT. The file is chosen with the browser's picker
+//! on the web (read in the background) or the open dialog on the desktop, or pasted.
+
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+
+use crate::CadApp;
+
+/// Largest file read (bytes).
+const MAX_FILE: u64 = 32 << 20;
+
+type FileSlot = Arc<Mutex<Option<Result<(String, String), String>>>>;
+
+pub struct PointsState {
+    /// 0 auto, 1 PNEZD, 2 point/lat/long/elevation/description.
+    pub format: usize,
+    pub height: f64,
+    pub labels: bool,
+    pub at_elevation: bool,
+    pub text: String,
+    pub file: String,
+    pub status: String,
+    slot: Option<FileSlot>,
+}
+
+impl Default for PointsState {
+    fn default() -> Self {
+        PointsState {
+            format: 0,
+            height: 2.0,
+            labels: true,
+            at_elevation: false,
+            text: String::new(),
+            file: String::new(),
+            status: String::new(),
+            slot: None,
+        }
+    }
+}
+
+const FORMATS: [(&str, &str); 3] = [
+    ("auto", "Detect from the file"),
+    ("pnezd", "Point, Northing, Easting, Elevation, Description"),
+    ("pllezd", "Point, Latitude, Longitude, Elevation, Description"),
+];
+
+/// Take a file read in the background.
+fn poll(app: &mut CadApp) {
+    let Some(slot) = &app.points.slot else { return };
+    let Some(r) = slot.lock().ok().and_then(|mut g| g.take()) else { return };
+    app.points.slot = None;
+    match r {
+        Ok((name, text)) => {
+            let lines = text.lines().filter(|l| !l.trim().is_empty()).count();
+            app.points.status = format!("{name}: {lines} lines read. Check the format and press Import.");
+            app.points.file = name;
+            app.points.text = text;
+        }
+        Err(e) => app.points.status = e,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn choose_file(app: &mut CadApp) {
+    let Some(pick) = &app.services.pick_open else {
+        app.points.status = "No file dialog here: paste the points into the box.".into();
+        return;
+    };
+    let Some(path) = pick() else { return };
+    let name = std::path::Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().to_string());
+    let read = std::fs::metadata(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|m| if m.len() > MAX_FILE { Err("the file is too large".into()) } else { Ok(()) })
+        .and_then(|()| std::fs::read(&path).map_err(|e| e.to_string()))
+        .map(|b| String::from_utf8_lossy(&b).into_owned());
+    let slot: FileSlot = Arc::new(Mutex::new(Some(read.map(|t| (name, t)).map_err(|e| format!("{path}: {e}")))));
+    app.points.slot = Some(slot);
+}
+
+#[cfg(target_arch = "wasm32")]
+fn choose_file(app: &mut CadApp) {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::closure::Closure;
+    let slot: FileSlot = Arc::new(Mutex::new(None));
+    app.points.slot = Some(slot.clone());
+    let put = move |r: Result<(String, String), String>| {
+        if let Ok(mut g) = slot.lock() {
+            *g = Some(r);
+        }
+    };
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return put(Err("no browser document".into())) };
+    let Ok(input) = document.create_element("input").map(|e| e.unchecked_into::<web_sys::HtmlInputElement>()) else {
+        return put(Err("the browser's file picker is not available".into()));
+    };
+    input.set_type("file");
+    input.set_accept(".csv,.txt,.pnt,.prn,.xyz,.asc");
+    let picked = input.clone();
+    let on_change = Closure::once(move || {
+        let Some(file) = picked.files().and_then(|f| f.get(0)) else { return };
+        if file.size() > MAX_FILE as f64 {
+            return put(Err(format!("{}: the file is too large", file.name())));
+        }
+        let name = file.name();
+        wasm_bindgen_futures::spawn_local(async move {
+            let r = wasm_bindgen_futures::JsFuture::from(file.text())
+                .await
+                .map_err(|e| format!("{name}: {e:?}"))
+                .map(|v| (name.clone(), v.as_string().unwrap_or_default()));
+            put(r);
+        });
+    });
+    input.set_onchange(Some(on_change.as_ref().unchecked_ref()));
+    on_change.forget();
+    input.click();
+}
+
+/// Import what's in the box; then show the points.
+fn import(app: &mut CadApp) {
+    let fmt = FORMATS.get(app.points.format).map_or("auto", |f| f.0);
+    let params = json!({
+        "text": app.points.text,
+        "format": fmt,
+        "height": app.points.height,
+        "labels": app.points.labels,
+        "atElevation": app.points.at_elevation,
+    });
+    match app.run("pointimport", params) {
+        Ok(v) => {
+            let n = v.get("imported").and_then(Value::as_u64).unwrap_or(0);
+            let skipped = v.get("skippedCount").and_then(Value::as_u64).unwrap_or(0);
+            let west = v.get("westAssumed").and_then(Value::as_u64).unwrap_or(0);
+            let kind = if v.get("format").and_then(Value::as_str) == Some("pllezd") { "latitude/longitude" } else { "northing/easting" };
+            let mut msg = format!("Imported {n} points ({kind}) on layers PNTS, PNT-NO, PNT-ELEV, PNT-DESC.");
+            let header_only = skipped == 1 && v.pointer("/skipped/0/line").and_then(Value::as_u64) == Some(1);
+            if header_only {
+                msg += " (Header line skipped.)";
+            } else if skipped > 0 {
+                let lines: Vec<String> = v
+                    .get("skipped")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().take(5).map(|s| format!("line {}: {}", s["line"], s["reason"].as_str().unwrap_or(""))).collect())
+                    .unwrap_or_default();
+                msg += &format!(" Skipped {skipped} line(s): {}", lines.join("; "));
+            }
+            if west > 0 {
+                msg += &format!(" {west} longitude(s) had no minus sign and were read as west.");
+            }
+            // Show the points, with a margin.
+            if let Some(b) = v.get("bounds").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_f64).collect::<Vec<_>>())
+                && let [x0, y0, x1, y1] = b[..]
+                && x0.is_finite()
+                && y1.is_finite()
+            {
+                let pad = ((x1 - x0).max(y1 - y0) * 0.1).max(app.points.height * 20.0);
+                let _ = app.run("zoom", json!({ "mode": "window", "p1": [x0 - pad, y0 - pad], "p2": [x1 + pad, y1 + pad] }));
+            }
+            app.session.log.push(msg.clone());
+            app.points.status = msg;
+        }
+        Err(e) => app.points.status = e,
+    }
+}
+
+pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
+    poll(app);
+    if app.points.slot.is_some() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    let mut pick = false;
+    let mut go = false;
+    let has_zone = app.session.doc().ok().and_then(cadcraft_engine::cmd::geo::zone_of).map(|z| z.label());
+    egui::Window::new(crate::tl!("Import Points")).id(egui::Id::unique("points_dialog")).open(open).default_width(560.0).collapsible(false).show(
+        ctx,
+        |ui| {
+            ui.label(crate::tl!("Format"));
+            for (i, (_, label)) in FORMATS.iter().enumerate() {
+                ui.radio_value(&mut app.points.format, i, crate::i18n::t(label));
+            }
+            ui.label(
+                egui::RichText::new(match &has_zone {
+                    Some(z) => format!("Latitude/longitude are converted to {z}."),
+                    None => "Latitude/longitude need a Texas State Plane zone (globe button) first.".into(),
+                })
+                .small()
+                .weak(),
+            );
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label(crate::tl!("Label height"));
+                ui.add(egui::DragValue::new(&mut app.points.height).speed(0.1).range(0.01..=1000.0));
+                ui.checkbox(&mut app.points.labels, crate::tl!("Labels (number, elevation, description)"));
+            });
+            ui.checkbox(&mut app.points.at_elevation, crate::tl!("Place points at their elevation (3D); otherwise at Z 0"));
+            ui.separator();
+            ui.horizontal(|ui| {
+                pick = ui.add_enabled(app.points.slot.is_none(), egui::Button::new(crate::tl!("Choose file…"))).clicked();
+                if !app.points.file.is_empty() {
+                    ui.label(&app.points.file);
+                }
+            });
+            ui.label(egui::RichText::new(crate::tl!("…or paste the points here (comma, tab or space separated; a header line is skipped):")).small());
+            egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut app.points.text)
+                        .code_editor()
+                        .desired_rows(10)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("101,13841753.50,3120040.18,45.20,IRF 1/2\n102,29.7604,-95.3698,44.10,FENCE COR"),
+                );
+            });
+            ui.horizontal(|ui| {
+                go = ui.add_enabled(!app.points.text.trim().is_empty(), egui::Button::new(crate::tl!("Import"))).clicked();
+                if ui.button(crate::tl!("Clear")).clicked() {
+                    app.points.text.clear();
+                    app.points.file.clear();
+                    app.points.status.clear();
+                }
+            });
+            if !app.points.status.is_empty() {
+                ui.separator();
+                ui.label(egui::RichText::new(&app.points.status).small());
+            }
+        },
+    );
+    if pick {
+        choose_file(app);
+    }
+    if go {
+        import(app);
+    }
+}

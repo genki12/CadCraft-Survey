@@ -65,3 +65,40 @@ fn geomap_attaches_behind_everything_on_layer_aerial() {
     assert!(s.execute("geomap", &json!({ "data": "@@", "bounds": [0, 0, 1, 1] })).is_err());
     assert!(s.execute("geomap.url", &json!({ "bounds": [5, 5, 1, 1] })).is_err());
 }
+
+#[test]
+fn pointimport_reads_both_formats() {
+    hooks();
+    let mut s = Session::new();
+    let ne = "PNT,NORTHING,EASTING,ELEV,DESC\n101,13841753.5047,3120040.1766,45.20,IRF\n102,13841800,3120100,,FENCE COR\n";
+    let r = s.execute("pointimport", &json!({ "text": ne })).unwrap();
+    assert_eq!((r["imported"].as_u64(), r["format"].as_str(), r["skippedCount"].as_u64()), (Some(2), Some("pnezd"), Some(1)));
+    let d = s.doc().unwrap();
+    let pts: Vec<_> = d.model.iter().filter(|e| matches!(e.kind, EntityKind::Point(_))).collect();
+    assert_eq!(pts.len(), 2);
+    assert_eq!(pts[0].common.layer, "PNTS");
+    let EntityKind::Point(p) = &pts[0].kind else { unreachable!() };
+    assert_eq!((p.p.x, p.p.y), (3120040.1766, 13841753.5047), "easting is X, northing is Y");
+    let texts: Vec<String> = d
+        .model
+        .iter()
+        .filter_map(|e| if let EntityKind::Text(t) = &e.kind { Some(format!("{}:{}", e.common.layer, t.value)) } else { None })
+        .collect();
+    assert_eq!(texts, ["PNT-NO:101", "PNT-NO:102", "PNT-ELEV:45.20", "PNT-DESC:IRF", "PNT-DESC:FENCE COR"]);
+    assert_eq!(d.header.i64("PDMODE", 0), 3);
+    assert_eq!(d.header.str("CLAYER", "?"), "0");
+    // One undo takes the whole import away.
+    s.execute("u", &json!({})).unwrap();
+    assert_eq!(s.doc().unwrap().model.iter().count(), 0);
+
+    // Latitude/longitude needs the zone; a longitude without its minus sign is read as west.
+    let ll = "1,29.76,-95.37,10,A\n2,29°45'36\"N,95°22'12\"W,11,B\n3,29.76,95.37,12,C\n";
+    assert!(s.execute("pointimport", &json!({ "text": ll })).is_err());
+    s.execute("geographiclocation", &json!({ "epsg": 2278 })).unwrap();
+    let r = s.execute("pointimport", &json!({ "text": ll, "labels": false })).unwrap();
+    assert_eq!((r["format"].as_str(), r["imported"].as_u64(), r["westAssumed"].as_u64()), (Some("pllezd"), Some(3), Some(1)));
+    for e in s.doc().unwrap().model.iter() {
+        let EntityKind::Point(p) = &e.kind else { panic!("labels were off") };
+        assert!((p.p.x - 3120040.1766).abs() < 0.01 && (p.p.y - 13841753.5047).abs() < 0.01);
+    }
+}

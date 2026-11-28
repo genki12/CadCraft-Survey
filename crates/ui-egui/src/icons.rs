@@ -147,6 +147,8 @@ pub enum Icon {
     Globe,
     /// Aerial map underlay (an image tile with a road and a field).
     Aerial,
+    /// Import survey points (an X point with a number tag and a down arrow).
+    PointImport,
     Distance,
     Area,
     List,
@@ -439,6 +441,14 @@ fn paint_draw_tools(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32, dim: bool
             pen.la(3.0, 12.0, 21.0, 12.0);
             pen.l(5.0, 7.5, 19.0, 7.5);
             pen.l(5.0, 16.5, 19.0, 16.5);
+        }
+        PointImport => {
+            pen.l(4.0, 16.0, 10.0, 22.0);
+            pen.l(4.0, 22.0, 10.0, 16.0);
+            pen.text(16.5, 19.5, "1", 8.0, b);
+            pen.la(14.0, 3.0, 14.0, 11.0);
+            pen.arrow_tip(14.0, 11.0, 0.0, 1.0, a);
+            pen.poly(&[(9.0, 3.0), (19.0, 3.0)], false, b);
         }
         Aerial => {
             pen.rect(3.0, 4.0, 18.0, 16.0, b);

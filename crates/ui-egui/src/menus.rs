@@ -129,6 +129,7 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.updates.check", "Check for Updates…", &["Help", "Check for Updates…"], None),
     ("ui.dialog.about", "About CADCraft", &["Help", "About CADCraft"], None),
     ("ui.dialog.geo", "Texas State Plane...", &["Insert", "Texas State Plane..."], None),
+    ("ui.dialog.points", "Import Points...", &["Insert", "Import Points..."], None),
     ("ui.geolive", "Live Aerial Background", &["Insert", "Live Aerial Background"], None),
     ("ui.geomap", "Place Aerial Image (current view)", &["Insert", "Place Aerial Image (current view)"], None),
     ("ui.dialog.commands", "Command Reference", &["Help", "CADCraft Help"], Some("F1")),
@@ -553,6 +554,14 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
         }
         "ui.geomap" => Ok(crate::geodlg::start_fetch(app)),
         "ui.geolive" => Ok(crate::geodlg::toggle_live(app)),
+        "ui.dialog.points" => {
+            app.ui.dialog = Some("points".into());
+            Ok(Value::Null)
+        }
+        "pointimport" | "importpoints" | "pnezd" if params.is_null() => {
+            app.ui.dialog = Some("points".into());
+            Ok(Value::Null)
+        }
         "geomap" if params.is_null() => Ok(crate::geodlg::start_fetch(app)),
         "ui.dialog.close" => {
             app.ui.dialog = None;
