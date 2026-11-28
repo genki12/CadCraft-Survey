@@ -46,9 +46,9 @@ const OLD_BLOCK: &str = "SVYPT";
 pub const PAPER_HEIGHT: f64 = 0.08;
 /// Half the width of the point's X on paper (inches).
 const MARK: f64 = 0.04;
-pub(crate) const TAG_NUMBER: &str = "PN";
-pub(crate) const TAG_ELEV: &str = "ELEV";
-pub(crate) const TAG_DESC: &str = "DESC";
+const TAG_NUMBER: &str = "PN";
+const TAG_ELEV: &str = "ELEV";
+const TAG_DESC: &str = "DESC";
 /// Session-only header variable: the paper label height used last (POINTADD's default).
 const HEIGHT_VAR: &str = "CADCRAFT_PTHEIGHT";
 

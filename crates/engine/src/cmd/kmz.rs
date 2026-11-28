@@ -2,8 +2,8 @@
 //! Plane zone (positions on the zone's datum, NAD83 for the zones in use).
 //!
 //! Points (survey points and POINTs) become placemarks named by their number; clicking one shows
-//! its number, northing/easting, elevation, description, lat/long, layer, block and any other block
-//! attributes, which are also written as ExtendedData for GIS programs. Linework (lines, polylines with their arcs,
+//! its point number, northing, easting and description, also written as ExtendedData for GIS
+//! programs. Linework (lines, polylines with their arcs,
 //! arcs, circles, ellipses, splines, 3D polylines) becomes paths in each object's colour, in a
 //! folder per layer. Objects on layers that are off or frozen are left out. The KML is written
 //! deflated into a one-file ZIP (`doc.kml`), which is what a KMZ is.
@@ -14,11 +14,11 @@ use std::fmt::Write as _;
 use cadcraft_color::{Color, Rgb, aci_rgb};
 use cadcraft_doc::{Drawing, Entity, EntityKind, Handle};
 use cadcraft_geom::Vec2;
-use cadcraft_geom::spcs::{Zone, format_dms};
+use cadcraft_geom::spcs::Zone;
 use serde_json::{Value, json};
 
 use super::geo::zone_of;
-use super::points::{SurveyPoint, TAG_DESC, TAG_ELEV, TAG_NUMBER, survey_points};
+use super::points::{SurveyPoint, survey_points};
 use super::{CommandSpec, bad, str_param};
 use crate::{Result, Session};
 
@@ -122,34 +122,19 @@ fn coords(z: &Zone, pts: &[Vec2]) -> Option<String> {
     Some(s.trim_end().to_string())
 }
 
-/// What a point carries into Google Earth, as (data name, label, value): number, northing and
-/// easting, elevation, description, latitude and longitude, layer, block, every other attribute
-/// on the block, and the coordinate system. Empty values are left out.
-fn point_fields(p: &SurveyPoint, z: &Zone, lat: f64, lon: f64) -> Vec<(String, String, String)> {
-    let mut f: Vec<(String, String, String)> = Vec::new();
-    let mut add = |name: &str, label: &str, value: String| {
-        if !value.trim().is_empty() {
-            f.push((name.to_string(), label.to_string(), value));
-        }
-    };
-    add("PointNumber", "Point", p.number.clone());
-    add("Northing", "Northing", format!("{:.3}", p.at.y));
-    add("Easting", "Easting", format!("{:.3}", p.at.x));
-    add("Elevation", "Elevation", p.elevation.map(|e| format!("{e:.3}")).unwrap_or_default());
-    add("Description", "Description", p.description.clone());
-    add("Latitude", "Latitude", format!("{lat:.8} ({})", format_dms(lat, 'N', 'S')));
-    add("Longitude", "Longitude", format!("{lon:.8} ({})", format_dms(lon, 'E', 'W')));
-    add("Layer", "Layer", p.layer.clone());
-    add("Block", "Block", p.block.clone());
-    for (tag, value) in &p.attributes {
-        let known = [TAG_NUMBER, TAG_ELEV, TAG_DESC].iter().any(|t| tag.eq_ignore_ascii_case(t));
-        if !known {
-            let name: String = tag.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
-            add(&name, tag, value.clone());
-        }
-    }
-    add("CoordinateSystem", "Coordinate system", z.label());
-    f
+/// What a point carries into Google Earth, as (data name, label, value): point number,
+/// northing, easting and description. Empty values are left out.
+fn point_fields(p: &SurveyPoint) -> Vec<(String, String, String)> {
+    [
+        ("PointNumber", "Point", p.number.clone()),
+        ("Northing", "Northing", format!("{:.3}", p.at.y)),
+        ("Easting", "Easting", format!("{:.3}", p.at.x)),
+        ("Description", "Description", p.description.clone()),
+    ]
+    .into_iter()
+    .filter(|(_, _, v)| !v.trim().is_empty())
+    .map(|(n, l, v)| (n.to_string(), l.to_string(), v))
+    .collect()
 }
 
 /// The balloon shown when the placemark is clicked: a two-column table of the fields.
@@ -192,12 +177,8 @@ pub fn kml(d: &Drawing, z: &Zone, title: &str, what: &str, only: Option<&[Handle
             } else {
                 p.number.clone()
             };
-            let fields = point_fields(&p, z, lat, lon);
-            let snippet = [p.elevation.map(|e| format!("Elev {e:.2}")).unwrap_or_default(), p.description.clone()]
-                .into_iter()
-                .filter(|x| !x.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ");
+            let fields = point_fields(&p);
+            let snippet = p.description.clone();
             let _ = writeln!(
                 points_kml,
                 "<Placemark><name>{}</name><Snippet maxLines=\"1\">{}</Snippet><description><![CDATA[{}]]></description><styleUrl>#pt</styleUrl>{}<Point><coordinates>{lon:.8},{lat:.8},0</coordinates></Point></Placemark>",

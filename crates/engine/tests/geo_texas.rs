@@ -247,7 +247,8 @@ fn kmzexport_points_linework_and_selection() {
         cadcraft_engine::cmd::kmz::kml(s.doc().unwrap(), cadcraft_engine::cmd::geo::zone_of(s.doc().unwrap()).unwrap(), "t", "all", None);
     assert!(kml.contains("<name>1</name>") && kml.contains("-95.37000000,29.76000000,0"), "{kml}");
     assert!(kml.contains("<Data name=\"Description\"><displayName>Description</displayName><value>IRF &amp; CAP</value></Data>"), "{kml}");
-    assert!(kml.contains("<Data name=\"Layer\">") && kml.contains("<value>SURVEY_PT</value>") && kml.contains("<Data name=\"Latitude\">"), "{kml}");
+    assert!(kml.contains("<Data name=\"Northing\">") && kml.contains("<Data name=\"Easting\">"), "{kml}");
+    assert!(!kml.contains("<Data name=\"Elevation\">") && !kml.contains("<Data name=\"Layer\">") && !kml.contains("Latitude"), "only number, N, E, description");
     assert!(kml.contains("<td><b>Description</b></td><td>IRF &amp; CAP</td>"), "{kml}");
     if std::env::var("CADCRAFT_KML_PRINT").is_ok() {
         println!("{kml}");
