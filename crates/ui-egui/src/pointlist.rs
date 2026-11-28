@@ -401,6 +401,7 @@ mod tests {
             description: desc.into(),
             layer: "PNTS".into(),
             block: "SURVEY_PT".into(),
+            attributes: Vec::new(),
         };
         let cells = [
             p.number.clone(),

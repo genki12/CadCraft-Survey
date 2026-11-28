@@ -1,8 +1,9 @@
 //! KMZEXPORT: survey points and linework to a Google Earth KMZ, through the drawing's Texas State
 //! Plane zone (positions on the zone's datum, NAD83 for the zones in use).
 //!
-//! Points (survey points and POINTs) become placemarks named by their number, with elevation,
-//! description and northing/easting in the balloon. Linework (lines, polylines with their arcs,
+//! Points (survey points and POINTs) become placemarks named by their number; clicking one shows
+//! its number, northing/easting, elevation, description, lat/long, layer, block and any other block
+//! attributes, which are also written as ExtendedData for GIS programs. Linework (lines, polylines with their arcs,
 //! arcs, circles, ellipses, splines, 3D polylines) becomes paths in each object's colour, in a
 //! folder per layer. Objects on layers that are off or frozen are left out. The KML is written
 //! deflated into a one-file ZIP (`doc.kml`), which is what a KMZ is.
@@ -13,11 +14,11 @@ use std::fmt::Write as _;
 use cadcraft_color::{Color, Rgb, aci_rgb};
 use cadcraft_doc::{Drawing, Entity, EntityKind, Handle};
 use cadcraft_geom::Vec2;
-use cadcraft_geom::spcs::Zone;
+use cadcraft_geom::spcs::{Zone, format_dms};
 use serde_json::{Value, json};
 
 use super::geo::zone_of;
-use super::points::survey_points;
+use super::points::{SurveyPoint, TAG_DESC, TAG_ELEV, TAG_NUMBER, survey_points};
 use super::{CommandSpec, bad, str_param};
 use crate::{Result, Session};
 
@@ -121,6 +122,57 @@ fn coords(z: &Zone, pts: &[Vec2]) -> Option<String> {
     Some(s.trim_end().to_string())
 }
 
+/// What a point carries into Google Earth, as (data name, label, value): number, northing and
+/// easting, elevation, description, latitude and longitude, layer, block, every other attribute
+/// on the block, and the coordinate system. Empty values are left out.
+fn point_fields(p: &SurveyPoint, z: &Zone, lat: f64, lon: f64) -> Vec<(String, String, String)> {
+    let mut f: Vec<(String, String, String)> = Vec::new();
+    let mut add = |name: &str, label: &str, value: String| {
+        if !value.trim().is_empty() {
+            f.push((name.to_string(), label.to_string(), value));
+        }
+    };
+    add("PointNumber", "Point", p.number.clone());
+    add("Northing", "Northing", format!("{:.3}", p.at.y));
+    add("Easting", "Easting", format!("{:.3}", p.at.x));
+    add("Elevation", "Elevation", p.elevation.map(|e| format!("{e:.3}")).unwrap_or_default());
+    add("Description", "Description", p.description.clone());
+    add("Latitude", "Latitude", format!("{lat:.8} ({})", format_dms(lat, 'N', 'S')));
+    add("Longitude", "Longitude", format!("{lon:.8} ({})", format_dms(lon, 'E', 'W')));
+    add("Layer", "Layer", p.layer.clone());
+    add("Block", "Block", p.block.clone());
+    for (tag, value) in &p.attributes {
+        let known = [TAG_NUMBER, TAG_ELEV, TAG_DESC].iter().any(|t| tag.eq_ignore_ascii_case(t));
+        if !known {
+            let name: String = tag.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
+            add(&name, tag, value.clone());
+        }
+    }
+    add("CoordinateSystem", "Coordinate system", z.label());
+    f
+}
+
+/// The balloon shown when the placemark is clicked: a two-column table of the fields.
+fn balloon(name: &str, fields: &[(String, String, String)]) -> String {
+    let mut h = format!("<b>Point {}</b><table border=\"0\" cellpadding=\"2\">", esc(name));
+    for (_, label, value) in fields {
+        let _ = write!(h, "<tr><td><b>{}</b></td><td>{}</td></tr>", esc(label), esc(value));
+    }
+    h.push_str("</table>");
+    // Inside CDATA nothing needs escaping but the CDATA end marker.
+    h.replace("]]>", "]]&gt;")
+}
+
+/// The fields as KML ExtendedData, so GIS programs read them as attributes.
+fn extended_data(fields: &[(String, String, String)]) -> String {
+    let mut x = String::from("<ExtendedData>");
+    for (name, label, value) in fields {
+        let _ = write!(x, "<Data name=\"{}\"><displayName>{}</displayName><value>{}</value></Data>", esc(name), esc(label), esc(value));
+    }
+    x.push_str("</ExtendedData>");
+    x
+}
+
 /// The KML document for `what` ("all", "points", "linework") of the objects in `only` (or all).
 pub fn kml(d: &Drawing, z: &Zone, title: &str, what: &str, only: Option<&[Handle]>) -> (String, usize, usize) {
     let want_points = what != "linework";
@@ -140,19 +192,19 @@ pub fn kml(d: &Drawing, z: &Zone, title: &str, what: &str, only: Option<&[Handle
             } else {
                 p.number.clone()
             };
-            let mut desc = String::new();
-            if let Some(el) = p.elevation {
-                let _ = write!(desc, "Elevation: {el:.2}<br/>");
-            }
-            if !p.description.is_empty() {
-                // Inside CDATA: as typed, except the CDATA end marker.
-                let _ = write!(desc, "Description: {}<br/>", p.description.replace("]]>", "]]&gt;"));
-            }
-            let _ = write!(desc, "N {:.3}, E {:.3}<br/>{}", p.at.y, p.at.x, z.label());
+            let fields = point_fields(&p, z, lat, lon);
+            let snippet = [p.elevation.map(|e| format!("Elev {e:.2}")).unwrap_or_default(), p.description.clone()]
+                .into_iter()
+                .filter(|x| !x.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
             let _ = writeln!(
                 points_kml,
-                "<Placemark><name>{}</name><description><![CDATA[{desc}]]></description><styleUrl>#pt</styleUrl><Point><coordinates>{lon:.8},{lat:.8},0</coordinates></Point></Placemark>",
-                esc(&name)
+                "<Placemark><name>{}</name><Snippet maxLines=\"1\">{}</Snippet><description><![CDATA[{}]]></description><styleUrl>#pt</styleUrl>{}<Point><coordinates>{lon:.8},{lat:.8},0</coordinates></Point></Placemark>",
+                esc(&name),
+                esc(&snippet),
+                balloon(&name, &fields),
+                extended_data(&fields)
             );
             npts += 1;
         }

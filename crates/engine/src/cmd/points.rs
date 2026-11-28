@@ -46,9 +46,9 @@ const OLD_BLOCK: &str = "SVYPT";
 pub const PAPER_HEIGHT: f64 = 0.08;
 /// Half the width of the point's X on paper (inches).
 const MARK: f64 = 0.04;
-const TAG_NUMBER: &str = "PN";
-const TAG_ELEV: &str = "ELEV";
-const TAG_DESC: &str = "DESC";
+pub(crate) const TAG_NUMBER: &str = "PN";
+pub(crate) const TAG_ELEV: &str = "ELEV";
+pub(crate) const TAG_DESC: &str = "DESC";
 /// Session-only header variable: the paper label height used last (POINTADD's default).
 const HEIGHT_VAR: &str = "CADCRAFT_PTHEIGHT";
 
@@ -405,6 +405,8 @@ pub struct SurveyPoint {
     pub layer: String,
     /// The block the point is drawn with (empty for a plain POINT).
     pub block: String,
+    /// Every attribute on the reference, as (tag, value), in order (empty for a plain POINT).
+    pub attributes: Vec<(String, String)>,
 }
 
 /// Whether `i` is a survey point: a reference with a point-number attribute (whatever block it
@@ -434,6 +436,7 @@ fn survey_point(e: &Entity) -> Option<SurveyPoint> {
                 at: i.insert,
                 elevation: elev.parse::<f64>().ok().filter(|v| v.is_finite()).or((i.insert.z != 0.0).then_some(i.insert.z)),
                 description: get(TAG_DESC),
+                attributes: i.attribs.iter().map(|a| (a.tag.clone(), a.text.value.trim().to_string())).collect(),
             })
         }
         EntityKind::Point(p) => Some(SurveyPoint {
@@ -444,6 +447,7 @@ fn survey_point(e: &Entity) -> Option<SurveyPoint> {
             at: p.p,
             elevation: (p.p.z != 0.0).then_some(p.p.z),
             description: String::new(),
+            attributes: Vec::new(),
         }),
         _ => None,
     }
