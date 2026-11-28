@@ -88,7 +88,9 @@ fn pointimport_reads_both_formats() {
     let layers: Vec<_> = ins.attribs.iter().map(|a| (a.tag.clone(), a.props.layer.clone().unwrap_or_default(), a.text.value.clone())).collect();
     assert_eq!(layers[0], ("PN".into(), "PNT-NO".into(), "101".into()));
     assert_eq!(layers[1], ("ELEV".into(), "PNT-ELEV".into(), "45.20".into()));
-    assert_eq!(d.header.i64("PDMODE", 0), 3);
+    assert!(d.block("SURVEY_PT").unwrap().annotative, "the survey point block is annotative");
+    assert!(!first.common.anno_scales.is_empty());
+    assert_eq!(ins.attribs[0].text.height, 0.08, "labels are sized in plotted inches");
     assert_eq!(d.header.str("CLAYER", "?"), "0");
     // One undo takes the whole import away.
     s.execute("u", &json!({})).unwrap();
@@ -160,4 +162,31 @@ fn point_labels_follow_their_layers_and_the_point() {
     let d = s.doc().unwrap();
     let EntityKind::Insert(i) = &d.model.iter().next().unwrap().kind else { panic!() };
     assert!(i.attribs.iter().all(|a| a.text.insert.x > 150.0), "labels moved with the point");
+}
+
+#[test]
+fn survey_points_resize_with_the_annotation_scale_about_their_node() {
+    use cadcraft_engine::render::{Options, build};
+    hooks();
+    let mut s = Session::new();
+    s.execute("pointadd", &json!({ "at": [1000.0, 2000.0], "number": "1", "elevation": 10, "description": "IRF" })).unwrap();
+    let extent = |s: &Session| build(s.doc().unwrap(), &cadcraft_engine::doc::Space::Model, &Options::default()).bounds;
+    let small = extent(&s);
+    let r = s.execute("pointscale", &json!({ "scale": 40 })).unwrap();
+    assert_eq!(r["name"].as_str(), Some("1:40"));
+    let big = extent(&s);
+    let (ws, wb) = (small.max.x - small.min.x, big.max.x - big.min.x);
+    assert!((wb / ws - 40.0).abs() < 0.5, "40 times larger at 1\" = 40': {ws} -> {wb}");
+    // About the node: the X is centred on it at both scales.
+    assert!(small.min.x < 1000.0 && big.min.x < 1000.0 && (1000.0 - big.min.x) > 1.0 && (1000.0 - big.min.x) < 2.0, "{big:?}");
+    // The point itself doesn't move, and export reads the same values.
+    let p = survey(&s).pop().unwrap();
+    assert_eq!((p.at.x, p.at.y, p.number.as_str()), (1000.0, 2000.0, "1"));
+    // A scale not in the list (1" = 60') is added, and the point follows it.
+    s.execute("pointscale", &json!({ "scale": 60 })).unwrap();
+    let w60 = {
+        let b = extent(&s);
+        b.max.x - b.min.x
+    };
+    assert!((w60 / ws - 60.0).abs() < 0.8, "{w60}");
 }

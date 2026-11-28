@@ -37,12 +37,19 @@ const MAX_REPORTED: usize = 50;
 /// Layers and colours (ACI) for the points and their labels.
 pub const LAYERS: [(&str, i16); 4] = [("PNTS", 7), ("PNT-NO", 2), ("PNT-ELEV", 3), ("PNT-DESC", 4)];
 
-/// The survey point block and its attribute tags.
-pub const BLOCK: &str = "SVYPT";
+/// The survey point block (annotative: drawn in plotted inches, scaled by the drawing's
+/// annotation scale about the point) and its attribute tags. `SVYPT` is the earlier,
+/// non-annotative block, still read for export.
+pub const BLOCK: &str = "SURVEY_PT";
+const OLD_BLOCK: &str = "SVYPT";
+/// Default label height on paper (inches): 0.08", the usual small text on a civil sheet.
+pub const PAPER_HEIGHT: f64 = 0.08;
+/// Half the width of the point's X on paper (inches).
+const MARK: f64 = 0.04;
 const TAG_NUMBER: &str = "PN";
 const TAG_ELEV: &str = "ELEV";
 const TAG_DESC: &str = "DESC";
-/// Session-only header variable: the label height used last (POINTADD's default).
+/// Session-only header variable: the paper label height used last (POINTADD's default).
 const HEIGHT_VAR: &str = "CADCRAFT_PTHEIGHT";
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -51,13 +58,17 @@ pub fn specs() -> Vec<CommandSpec> {
             "{at?: [easting, northing] | lat?, lon?, number?: text (default next free), elevation?, description?, height?} → {handle, number, at}; \
              interactive: pick or type locations, then elevation and description, until Enter",
         ).interactive(|_| Ok(Box::new(PointAddM::default()))),
+        CommandSpec::new("pointscale", "Survey Point Drawing Scale", run_pointscale).params(
+            "{scale: N (1\" = N'; adds 1:N to the scale list if missing)} → {name}: sets the annotation scale (CANNOSCALE) that survey points are drawn at, \
+             and makes every survey point support it",
+        ),
         CommandSpec::new("pointexport", "Export Survey Points", run_pointexport).params(
             "{format?: \"pnezd\"|\"pllezd\" (default pnezd), handles?: [hex] (default all survey points and POINTs), header?: bool (default true), \
              path?: file to write (desktop; the web downloads it), name?: download name} → {text, count, name}",
         ).noundo(),
         CommandSpec::new("pointimport", "Import Points", run_pointimport).alias(&["importpoints", "pnezd"]).params(
         "{text: file contents, format?: \"auto\"|\"pnezd\"|\"pllezd\" (point, lat, long, elevation, description; default auto), \
-         height?: label text height (default 2), labels?: bool (default true), atElevation?: bool (points at their elevation; default \
+         height?: label height on paper in inches (default 0.08; points are annotative), labels?: bool (default true), atElevation?: bool (points at their elevation; default \
          false: Z 0, elevation shown as a label)} → {imported, format, skipped: [{line, reason}], westAssumed, bounds: [xmin, ymin, xmax, ymax]}",
         ),
     ]
@@ -247,28 +258,28 @@ fn label_offsets(h: f64) -> [(&'static str, &'static str, Vec2); 3] {
     ]
 }
 
-/// The layers, the point style and block SVYPT, made the first time a survey point is placed.
+/// The layers and block SURVEY_PT, made the first time a survey point is placed.
 fn prepare(s: &mut Session, height: f64) -> Result<()> {
     for (name, aci) in LAYERS {
         ensure_layer(s, name, aci)?;
     }
     let style = s.doc()?.header.str("TEXTSTYLE", "Standard");
     let d = s.doc_mut()?;
-    // Points shown as an X, sized with the labels, unless the drawing already chose a style.
-    if d.header.i64("PDMODE", 0) == 0 {
-        d.header.set_i64("PDMODE", 3);
-        d.header.set_f64("PDSIZE", height * 0.8);
-    }
     d.header.set_f64(HEIGHT_VAR, height);
     if d.block(BLOCK).is_none() {
         let mut b = Block::new(BLOCK);
-        b.description = "Survey point: number, elevation, description".into();
+        b.annotative = true;
+        b.description = "Survey point (annotative): number, elevation, description".into();
         let mut push = |d: &mut cadcraft_doc::Drawing, kind: EntityKind| {
             let handle = d.new_handle();
             b.entities.push(Entity { handle, common: Common::default(), kind });
         };
+        // The node (a POINT, for Node snaps) and an X that scales with the labels.
         push(d, EntityKind::Point(Point { p: Vec3::ZERO, angle: 0.0 }));
-        for (tag, _, off) in label_offsets(2.0) {
+        for (a, b2) in [((-MARK, -MARK), (MARK, MARK)), ((-MARK, MARK), (MARK, -MARK))] {
+            push(d, EntityKind::Line(cadcraft_doc::Line { a: Vec3::new(a.0, a.1, 0.0), b: Vec3::new(b2.0, b2.1, 0.0) }));
+        }
+        for (tag, _, off) in label_offsets(PAPER_HEIGHT) {
             let prompt = match tag {
                 TAG_NUMBER => "Point number",
                 TAG_ELEV => "Elevation",
@@ -278,7 +289,7 @@ fn prepare(s: &mut Session, height: f64) -> Result<()> {
                 d,
                 EntityKind::AttDef(Attrib {
                     tag: tag.into(),
-                    text: text(off.to3(0.0), 2.0, "", &style),
+                    text: text(off.to3(0.0), PAPER_HEIGHT, "", &style),
                     invisible: false,
                     constant: false,
                     prompt: prompt.into(),
@@ -330,7 +341,22 @@ fn place(s: &mut Session, pt: &NewPoint<'_>, style: &str) -> Result<cadcraft_doc
     d.header.set_str("CLAYER", "PNTS");
     let added = s.add_entity(EntityKind::Insert(Insert { block: BLOCK.into(), insert: pt.at.to3(pt.z), attribs, ..Insert::default() }));
     s.doc_mut()?.header.set_str("CLAYER", &saved);
-    added
+    let h = added?;
+    // Annotative at every scale of the drawing's list, so it resizes whichever one is chosen.
+    let scales = all_scales(s.doc()?);
+    s.doc_mut()?.modify_entity(h, |e| e.common.anno_scales = scales)?;
+    Ok(h)
+}
+
+/// The drawing's scales, the current one included.
+fn all_scales(d: &cadcraft_doc::Drawing) -> Vec<cadcraft_doc::AnnoScale> {
+    let mut v: Vec<_> = d.scales.iter().filter(|s| s.is_valid()).cloned().collect();
+    let cur = d.current_anno_scale();
+    if !v.iter().any(|s| s.name == cur.name) {
+        v.push(cur);
+    }
+    v.truncate(cadcraft_doc::MAX_SCALES);
+    v
 }
 
 /// A survey point as read back from the drawing.
@@ -346,7 +372,7 @@ pub struct SurveyPoint {
 /// number; its Z as the elevation when not 0).
 fn survey_point(e: &Entity) -> Option<SurveyPoint> {
     match &e.kind {
-        EntityKind::Insert(i) if i.block.eq_ignore_ascii_case(BLOCK) => {
+        EntityKind::Insert(i) if i.block.eq_ignore_ascii_case(BLOCK) || i.block.eq_ignore_ascii_case(OLD_BLOCK) => {
             let get =
                 |tag: &str| i.attribs.iter().find(|a| a.tag.eq_ignore_ascii_case(tag)).map(|a| a.text.value.trim().to_string()).unwrap_or_default();
             let elev = get(TAG_ELEV);
@@ -390,7 +416,7 @@ fn run_pointimport(s: &mut Session, p: &Value) -> Result<Value> {
         Some("pllezd" | "plled" | "latlong" | "pllzd") => Format::LatLong,
         Some(other) => return Err(bad(ID, format!("unknown format {other}: auto, pnezd or pllezd"))),
     };
-    let height = f64_or(p, "height", 2.0);
+    let height = f64_or(p, "height", PAPER_HEIGHT);
     if !(height.is_finite() && height > 0.0) {
         return Err(bad(ID, "`height` must be greater than zero"));
     }
@@ -490,7 +516,8 @@ fn run_pointadd(s: &mut Session, p: &Value) -> Result<Value> {
     if !(at.x.is_finite() && at.y.is_finite()) {
         return Err(bad(ADD, "`at` must be a point"));
     }
-    let height = p.get("height").and_then(Value::as_f64).unwrap_or_else(|| s.doc().map(|d| d.header.f64(HEIGHT_VAR, 2.0)).unwrap_or(2.0));
+    let height =
+        p.get("height").and_then(Value::as_f64).unwrap_or_else(|| s.doc().map(|d| d.header.f64(HEIGHT_VAR, PAPER_HEIGHT)).unwrap_or(PAPER_HEIGHT));
     if !(height.is_finite() && height > 0.0) {
         return Err(bad(ADD, "`height` must be greater than zero"));
     }
@@ -637,6 +664,38 @@ impl PointAddM {
 /// A CSV field: quoted when it holds a comma, a quote or a line break.
 fn csv(f: &str) -> String {
     if f.contains([',', '"', '\n', '\r']) { format!("\"{}\"", f.replace('"', "\"\"")) } else { f.to_string() }
+}
+
+fn run_pointscale(s: &mut Session, p: &Value) -> Result<Value> {
+    let n = p
+        .get("scale")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite() && *n > 0.0 && *n <= 1e6)
+        .ok_or_else(|| bad("pointscale", "`scale` must be a number (1\" = N')"))?;
+    let name = format!("1:{}", if n.fract() == 0.0 { format!("{n:.0}") } else { format!("{n}") });
+    let d = s.doc_mut()?;
+    let sc = match d.scales.iter().find(|x| x.is_valid() && (x.factor() - n).abs() < 1e-9) {
+        Some(x) => x.clone(),
+        None => {
+            let x = cadcraft_doc::AnnoScale::new(&name, 1.0, n);
+            d.scales.push(x.clone());
+            x
+        }
+    };
+    d.header.set_str("CANNOSCALE", &sc.name);
+    // Survey points made before this scale was in the list support it too.
+    let hs: Vec<cadcraft_doc::Handle> = d
+        .model
+        .iter()
+        .filter(|e| matches!(&e.kind, EntityKind::Insert(i) if i.block.eq_ignore_ascii_case(BLOCK)))
+        .filter(|e| !e.common.anno_scales.iter().any(|x| x.name == sc.name))
+        .map(|e| e.handle)
+        .collect();
+    for h in hs {
+        let add = sc.clone();
+        d.modify_entity(h, |e| e.common.anno_scales.push(add))?;
+    }
+    Ok(json!({ "name": sc.name }))
 }
 
 const EXPORT: &str = "pointexport";

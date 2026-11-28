@@ -37,13 +37,53 @@ pub struct PointsState {
     pub exp_latlong: bool,
     pub exp_selected: bool,
     pub exp_header: bool,
+    /// A drawing scale chosen in the window (1" = N'), applied after it draws.
+    scale_pick: Option<f64>,
+}
+
+/// Engineering scales offered (1" = N').
+const SCALES: [f64; 8] = [10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 100.0, 200.0];
+
+/// `1:40` as `1" = 40'`; other names as they are.
+fn scale_label(name: &str) -> String {
+    match name.strip_prefix("1:").and_then(|n| n.parse::<f64>().ok()) {
+        Some(n) if n > 1.0 => format!("1\" = {n}'"),
+        _ => name.to_string(),
+    }
+}
+
+/// The drawing scale and the paper text height, shared by the Import and Add tabs. Survey
+/// points are annotative: they're drawn this many inches tall on paper at whichever scale.
+fn scale_rows(ui: &mut egui::Ui, p: &mut PointsState, current: &(String, f64)) {
+    ui.horizontal(|ui| {
+        ui.label(crate::tl!("Drawing scale"));
+        craft_ui::ComboBox::from_id_salt("pts_scale").selected_text(scale_label(&current.0)).width(110.0).show_ui(ui, |ui| {
+            for n in SCALES {
+                let name = format!("1:{n}");
+                if ui.selectable_label(current.0 == name, scale_label(&name)).clicked() {
+                    p.scale_pick = Some(n);
+                }
+            }
+        });
+        ui.label(crate::tl!("Text height on paper"));
+        ui.add(egui::DragValue::new(&mut p.height).speed(0.005).range(0.02..=1.0).suffix(" in"));
+        ui.label(egui::RichText::new(format!("= {:.2} ft in the drawing", p.height * current.1)).small().weak());
+    });
+    ui.label(
+        egui::RichText::new(crate::tl!(
+            "Points are annotative: their X and labels resize with the drawing scale (status bar or here); the point stays put."
+        ))
+        .small()
+        .weak(),
+    );
 }
 
 impl Default for PointsState {
     fn default() -> Self {
         PointsState {
             format: 0,
-            height: 2.0,
+            height: cadcraft_engine::cmd::points::PAPER_HEIGHT,
+            scale_pick: None,
             labels: true,
             at_elevation: false,
             text: String::new(),
@@ -177,7 +217,8 @@ fn import(app: &mut CadApp) {
                 && x0.is_finite()
                 && y1.is_finite()
             {
-                let pad = ((x1 - x0).max(y1 - y0) * 0.1).max(app.points.height * 20.0);
+                let f = app.session.doc().map(|d| d.current_anno_scale().factor()).unwrap_or(1.0);
+                let pad = ((x1 - x0).max(y1 - y0) * 0.1).max(app.points.height * f * 20.0);
                 let _ = app.run("zoom", json!({ "mode": "window", "p1": [x0 - pad, y0 - pad], "p2": [x1 + pad, y1 + pad] }));
             }
             app.session.log.push(msg.clone());
@@ -199,6 +240,14 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     let mut pick_in_drawing = false;
     let mut export = false;
     let next = app.session.doc().map(cadcraft_engine::cmd::points::next_number).unwrap_or_default();
+    let current_scale = app
+        .session
+        .doc()
+        .map(|d| {
+            let s = d.current_anno_scale();
+            (s.name.clone(), s.factor())
+        })
+        .unwrap_or_else(|_| ("1:1".into(), 1.0));
     let selected = app.session.doc().map(|d| cadcraft_engine::cmd::points::survey_points(d, Some(&app.session.selection())).len()).unwrap_or(0);
     let total = app.session.doc().map(|d| cadcraft_engine::cmd::points::survey_points(d, None).len()).unwrap_or(0);
     egui::Window::new(crate::tl!("Survey Points")).id(egui::Id::unique("points_dialog")).open(open).default_width(560.0).collapsible(false).show(
@@ -213,7 +262,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
             });
             ui.separator();
             if app.points.tab == 1 {
-                add_tab(app, ui, &next, has_zone.as_deref(), &mut add, &mut pick_in_drawing);
+                add_tab(app, ui, &next, has_zone.as_deref(), &current_scale, &mut add, &mut pick_in_drawing);
             } else if app.points.tab == 2 {
                 export_tab(app, ui, selected, total, has_zone.as_deref(), &mut export);
             } else {
@@ -230,11 +279,8 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
                     .weak(),
                 );
                 ui.separator();
-                ui.horizontal(|ui| {
-                    ui.label(crate::tl!("Label height"));
-                    ui.add(egui::DragValue::new(&mut app.points.height).speed(0.1).range(0.01..=1000.0));
-                    ui.checkbox(&mut app.points.labels, crate::tl!("Labels (number, elevation, description)"));
-                });
+                scale_rows(ui, &mut app.points, &current_scale);
+                ui.checkbox(&mut app.points.labels, crate::tl!("Labels (number, elevation, description)"));
                 ui.checkbox(&mut app.points.at_elevation, crate::tl!("Place points at their elevation (3D); otherwise at Z 0"));
                 ui.separator();
                 ui.horizontal(|ui| {
@@ -286,9 +332,15 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     if export {
         export_points(app);
     }
+    if let Some(n) = app.points.scale_pick.take() {
+        match app.run("pointscale", json!({ "scale": n })) {
+            Ok(v) => app.points.status = format!("Drawing scale {}.", scale_label(v.get("name").and_then(Value::as_str).unwrap_or(""))),
+            Err(e) => app.points.status = e,
+        }
+    }
 }
 
-fn add_tab(app: &mut CadApp, ui: &mut egui::Ui, next: &str, zone: Option<&str>, add: &mut bool, pick: &mut bool) {
+fn add_tab(app: &mut CadApp, ui: &mut egui::Ui, next: &str, zone: Option<&str>, current_scale: &(String, f64), add: &mut bool, pick: &mut bool) {
     let p = &mut app.points;
     ui.horizontal(|ui| {
         ui.label(crate::tl!("Point number"));
@@ -313,10 +365,8 @@ fn add_tab(app: &mut CadApp, ui: &mut egui::Ui, next: &str, zone: Option<&str>, 
         ui.label(crate::tl!("Description"));
         ui.add(egui::TextEdit::singleline(&mut p.add_desc).desired_width(260.0));
         ui.end_row();
-        ui.label(crate::tl!("Label height"));
-        ui.add(egui::DragValue::new(&mut p.height).speed(0.1).range(0.01..=1000.0));
-        ui.end_row();
     });
+    scale_rows(ui, p, current_scale);
     ui.horizontal(|ui| {
         *add = ui.add_enabled(!p.add_a.trim().is_empty() && !p.add_b.trim().is_empty(), egui::Button::new(crate::tl!("Add point"))).clicked();
         *pick = ui
