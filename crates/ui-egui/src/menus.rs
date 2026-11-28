@@ -133,6 +133,7 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.points.add", "Add Points...", &["Insert", "Add Points..."], None),
     ("ui.points.export", "Export Points...", &["Insert", "Export Points..."], None),
     ("ui.dialog.pointlist", "Point List...", &["Insert", "Point List..."], None),
+    ("ui.dialog.kmz", "Export KMZ...", &["Insert", "Export KMZ..."], None),
     ("ui.geolive", "Live Aerial Background", &["Insert", "Live Aerial Background"], None),
     ("ui.geomap", "Place Aerial Image (current view)", &["Insert", "Place Aerial Image (current view)"], None),
     ("ui.dialog.commands", "Command Reference", &["Help", "CADCraft Help"], Some("F1")),
@@ -156,7 +157,61 @@ pub fn run_ui_command(app: &mut CadApp, id: &str, params: &Value) -> Option<Resu
     crate::i18n::with_language(app.language(), || run_ui_command_inner(app, id, params))
 }
 
+/// The Texas State Plane, aerial, survey point and KMZ commands: their windows when typed or
+/// chosen from a menu (no parameters); JSON calls go on to the engine.
+fn run_survey_command(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
+    Some(match id {
+        // Typed or chosen from a menu (no parameters), the State Plane command opens its window;
+        // JSON calls run the engine command.
+        "ui.dialog.geo" => {
+            app.ui.dialog = Some("geo".into());
+            Ok(Value::Null)
+        }
+        "geographiclocation" | "geo" | "txspc" if params.is_null() => {
+            app.ui.dialog = Some("geo".into());
+            Ok(Value::Null)
+        }
+        "ui.geomap" => Ok(crate::geodlg::start_fetch(app)),
+        "ui.geolive" => Ok(crate::geodlg::toggle_live(app)),
+        "ui.dialog.points" | "ui.points.add" | "ui.points.export" => {
+            app.points.tab = match id {
+                "ui.points.add" => 1,
+                "ui.points.export" => 2,
+                _ => 0,
+            };
+            app.ui.dialog = Some("points".into());
+            Ok(Value::Null)
+        }
+        "ui.dialog.pointlist" => {
+            app.ui.dialog = Some("pointlist".into());
+            Ok(Value::Null)
+        }
+        "ui.dialog.kmz" | "kmzexport" | "kmz" | "exportkmz" if id.starts_with("ui.") || params.is_null() => {
+            app.ui.dialog = Some("kmz".into());
+            Ok(Value::Null)
+        }
+        "pointlist" if params.is_null() => {
+            app.ui.dialog = Some("pointlist".into());
+            Ok(Value::Null)
+        }
+        "pointexport" if params.is_null() => {
+            app.points.tab = 2;
+            app.ui.dialog = Some("points".into());
+            Ok(Value::Null)
+        }
+        "pointimport" | "importpoints" | "pnezd" if params.is_null() => {
+            app.ui.dialog = Some("points".into());
+            Ok(Value::Null)
+        }
+        "geomap" if params.is_null() => Ok(crate::geodlg::start_fetch(app)),
+        _ => return None,
+    })
+}
+
 fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
+    if let Some(result) = run_survey_command(app, id, params) {
+        return Some(result);
+    }
     if let Some(result) = crate::spacemouse::route(app, id, params) {
         return Some(result);
     }
@@ -545,45 +600,6 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             crate::updates_ui::check_now(app);
             Ok(Value::Null)
         }
-        // Typed or chosen from a menu (no parameters), the State Plane command opens its window;
-        // JSON calls run the engine command.
-        "ui.dialog.geo" => {
-            app.ui.dialog = Some("geo".into());
-            Ok(Value::Null)
-        }
-        "geographiclocation" | "geo" | "txspc" if params.is_null() => {
-            app.ui.dialog = Some("geo".into());
-            Ok(Value::Null)
-        }
-        "ui.geomap" => Ok(crate::geodlg::start_fetch(app)),
-        "ui.geolive" => Ok(crate::geodlg::toggle_live(app)),
-        "ui.dialog.points" | "ui.points.add" | "ui.points.export" => {
-            app.points.tab = match id {
-                "ui.points.add" => 1,
-                "ui.points.export" => 2,
-                _ => 0,
-            };
-            app.ui.dialog = Some("points".into());
-            Ok(Value::Null)
-        }
-        "ui.dialog.pointlist" => {
-            app.ui.dialog = Some("pointlist".into());
-            Ok(Value::Null)
-        }
-        "pointlist" if params.is_null() => {
-            app.ui.dialog = Some("pointlist".into());
-            Ok(Value::Null)
-        }
-        "pointexport" if params.is_null() => {
-            app.points.tab = 2;
-            app.ui.dialog = Some("points".into());
-            Ok(Value::Null)
-        }
-        "pointimport" | "importpoints" | "pnezd" if params.is_null() => {
-            app.ui.dialog = Some("points".into());
-            Ok(Value::Null)
-        }
-        "geomap" if params.is_null() => Ok(crate::geodlg::start_fetch(app)),
         "ui.dialog.close" => {
             app.ui.dialog = None;
             Ok(Value::Null)

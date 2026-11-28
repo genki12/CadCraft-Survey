@@ -151,6 +151,8 @@ pub enum Icon {
     PointImport,
     /// The point list (a table with an X in its first column).
     PointList,
+    /// KMZ export (a map pin over a path).
+    Kmz,
     Distance,
     Area,
     List,
@@ -443,6 +445,12 @@ fn paint_draw_tools(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32, dim: bool
             pen.la(3.0, 12.0, 21.0, 12.0);
             pen.l(5.0, 7.5, 19.0, 7.5);
             pen.l(5.0, 16.5, 19.0, 16.5);
+        }
+        Kmz => {
+            pen.poly(&[(3.0, 20.0), (8.0, 15.0), (13.0, 18.0), (21.0, 12.0)], false, a);
+            pen.c(12.0, 7.5, 4.0, b);
+            pen.tri([(9.0, 10.0), (15.0, 10.0), (12.0, 15.5)], b);
+            pen.dot(12.0, 7.5);
         }
         PointList => {
             pen.rect(3.0, 4.0, 18.0, 16.0, b);

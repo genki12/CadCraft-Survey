@@ -214,3 +214,40 @@ fn pointlist_and_pointedit_change_block_layer_and_values() {
     assert_eq!(survey(&s).pop().unwrap().block, "SURVEY_PT");
     assert!(s.execute("pointedit", &json!({ "handles": [h], "block": "NOPE" })).is_err());
 }
+
+#[test]
+fn kmzexport_points_linework_and_selection() {
+    hooks();
+    let mut s = Session::new();
+    assert!(s.execute("kmzexport", &json!({})).is_err(), "needs a zone");
+    s.execute("geographiclocation", &json!({ "epsg": 2278 })).unwrap();
+    s.execute("pointimport", &json!({ "text": "1,13841753.5047,3120040.1766,45.2,IRF & CAP\n2,13841800,3120100,44,TBM\n" })).unwrap();
+    let line =
+        s.execute("line", &json!({ "points": [[3120000, 13841700], [3120100, 13841800]] })).unwrap()["handles"][0].as_str().unwrap().to_string();
+    s.execute("circle", &json!({ "center": [3120050, 13841750], "radius": 20 })).unwrap();
+    s.execute("layer.new", &json!({ "name": "HIDDEN" })).unwrap();
+    s.execute("layer.current", &json!({ "name": "HIDDEN" })).unwrap();
+    s.execute("line", &json!({ "points": [[0, 0], [1, 1]] })).unwrap();
+    s.execute("layer.set", &json!({ "name": "HIDDEN", "on": false })).unwrap();
+
+    let dir = std::env::temp_dir().join(format!("cadcraft-kmz-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("all.kmz");
+    let r = s.execute("kmzexport", &json!({ "path": path.to_string_lossy() })).unwrap();
+    assert_eq!((r["points"].as_u64(), r["lines"].as_u64()), (Some(2), Some(2)), "points, the line and the circle; the hidden layer left out");
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(&bytes[..4], b"PK\x03\x04");
+    let r = s.execute("kmzexport", &json!({ "what": "linework" })).unwrap();
+    assert_eq!((r["points"].as_u64(), r["lines"].as_u64()), (Some(0), Some(2)));
+    let r = s.execute("kmzexport", &json!({ "what": "points" })).unwrap();
+    assert_eq!((r["points"].as_u64(), r["lines"].as_u64()), (Some(2), Some(0)));
+    let r = s.execute("kmzexport", &json!({ "what": "linework", "handles": [line] })).unwrap();
+    assert_eq!(r["lines"].as_u64(), Some(1), "only the selected line");
+    let (kml, _, _) =
+        cadcraft_engine::cmd::kmz::kml(s.doc().unwrap(), cadcraft_engine::cmd::geo::zone_of(s.doc().unwrap()).unwrap(), "t", "all", None);
+    assert!(kml.contains("<name>1</name>") && kml.contains("IRF & CAP") && kml.contains("-95.37000000,29.76000000,0"), "{kml}");
+    if let Ok(keep) = std::env::var("CADCRAFT_KMZ_OUT") {
+        std::fs::copy(&path, keep).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

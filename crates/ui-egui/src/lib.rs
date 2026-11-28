@@ -34,6 +34,7 @@ pub mod dialogs;
 pub mod docking;
 pub mod fault;
 pub mod geodlg;
+pub mod kmzdlg;
 pub mod pointlist;
 pub mod pointsdlg;
 // The Find and Replace window behind the FIND command.
@@ -296,6 +297,8 @@ pub struct CadApp {
     pub points: pointsdlg::PointsState,
     /// Point List window ([`pointlist`]).
     pub point_list: pointlist::PointListState,
+    /// Export KMZ window ([`kmzdlg`]).
+    pub kmz: kmzdlg::KmzState,
     /// Desktop HID status and navigation preferences; the web host supplies no HID backend.
     pub spacemouse: spacemouse::State,
     /// Calculator data shared by its floating and docked views; durable fields live in prefs.
@@ -396,6 +399,7 @@ impl CadApp {
             geo: geodlg::GeoState::default(),
             points: pointsdlg::PointsState::default(),
             point_list: pointlist::PointListState::default(),
+            kmz: kmzdlg::KmzState::default(),
             spacemouse: spacemouse::State::default(),
             quickcalc: palettes::quickcalc::State::default(),
             cmd: cmdline::CmdLine::default(),

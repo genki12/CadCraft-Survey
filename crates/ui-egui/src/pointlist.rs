@@ -170,6 +170,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     let mut edit: Option<(Vec<Handle>, &'static str, String)> = None;
     let mut zoom: Option<Vec<Handle>> = None;
     let mut export = false;
+    let mut kmz = false;
     egui::Window::new(crate::tl!("Point List"))
         .id(egui::Id::unique("point_list"))
         .open(open)
@@ -212,6 +213,10 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
                 let n = if selected_rows.is_empty() { shown.len() } else { selected_rows.len() };
                 let what = if selected_rows.is_empty() { crate::tl!("Export shown…") } else { crate::tl!("Export selected…") };
                 export = ui.add_enabled(n > 0, egui::Button::new(what)).clicked();
+                kmz = ui
+                    .add_enabled(n > 0, egui::Button::new(crate::tl!("KMZ…")))
+                    .on_hover_text(crate::tl!("Google Earth KMZ of the selected points (or the shown ones)"))
+                    .clicked();
             });
             ui.label(
                 egui::RichText::new(crate::tl!(
@@ -341,6 +346,17 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     if let Some(hs) = zoom {
         let pts: Vec<&Row> = all.iter().filter(|r| hs.contains(&r.p.handle)).collect();
         zoom_to(app, &pts);
+    }
+    if kmz {
+        let hs: Vec<String> = if selected_rows.is_empty() {
+            shown.iter().map(|r| r.p.handle.hex()).collect()
+        } else {
+            selected_rows.iter().map(|r| r.p.handle.hex()).collect()
+        };
+        let msg = crate::kmzdlg::export(app, "points", Some(hs));
+        if !msg.is_empty() {
+            app.point_list.status = msg;
+        }
     }
     if export {
         let hs: Vec<String> = if selected_rows.is_empty() {
