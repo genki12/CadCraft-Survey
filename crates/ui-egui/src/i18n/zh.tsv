@@ -1480,6 +1480,10 @@ menu	View	视图
 	Live Aerial Background	实时航拍底图
 	Import Points...	导入点...
 	Import Points	导入点
+	Add Points...	添加点...
+	Export Points...	导出点...
+	Add Survey Point	添加测量点
+	Export Survey Points	导出测量点
 	Place Aerial Image (current view)	放置航拍影像（当前视图）
 	Attach Aerial Image	附着航拍影像
 	Latitude/Longitude of a Point	点的纬度/经度

@@ -6,16 +6,24 @@
 //! Fields are separated by commas (quotes allowed), tabs or spaces (then the description is the
 //! rest of the line). Latitude/longitude are decimal degrees or degrees-minutes-seconds
 //! (`29°45'36.5"N`, `29 45 36.5`, `-95:22:12`). Lines that don't read (a header, a blank line)
-//! are skipped and reported. Each point is a POINT on layer PNTS with its number, elevation and
-//! description as text on PNT-NO, PNT-ELEV and PNT-DESC, so each can be turned off.
+//! are skipped and reported.
+//!
+//! A survey point is a reference to block `SVYPT` (a POINT and three attribute definitions) on
+//! layer PNTS, with attributes PN (number, layer PNT-NO), ELEV (layer PNT-ELEV) and DESC (layer
+//! PNT-DESC): the labels move with the point, each kind of label can be turned off, and any CAD
+//! program reads them. POINTADD places points by picking or typing coordinates; POINTEXPORT
+//! writes them out as CSV.
 
 use cadcraft_color::Color;
-use cadcraft_doc::{EntityKind, HAlign, Layer, Point, Text, VAlign};
-use cadcraft_geom::Vec3;
+use std::sync::Arc;
+
+use cadcraft_doc::{Attrib, Block, Common, Entity, EntityKind, HAlign, Insert, Layer, Point, Text, VAlign};
+use cadcraft_geom::{Vec2, Vec3};
 use serde_json::{Value, json};
 
 use super::geo::zone_of;
-use super::{CommandSpec, bad, f64_or, str_param};
+use super::{CommandSpec, bad, f64_or, point_param, str_param};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{Result, Session};
 
 const ID: &str = "pointimport";
@@ -29,12 +37,30 @@ const MAX_REPORTED: usize = 50;
 /// Layers and colours (ACI) for the points and their labels.
 pub const LAYERS: [(&str, i16); 4] = [("PNTS", 7), ("PNT-NO", 2), ("PNT-ELEV", 3), ("PNT-DESC", 4)];
 
+/// The survey point block and its attribute tags.
+pub const BLOCK: &str = "SVYPT";
+const TAG_NUMBER: &str = "PN";
+const TAG_ELEV: &str = "ELEV";
+const TAG_DESC: &str = "DESC";
+/// Session-only header variable: the label height used last (POINTADD's default).
+const HEIGHT_VAR: &str = "CADCRAFT_PTHEIGHT";
+
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new("pointimport", "Import Points", run_pointimport).alias(&["importpoints", "pnezd"]).params(
+    vec![
+        CommandSpec::new("pointadd", "Add Survey Point", run_pointadd).alias(&["addpoint", "cogo"]).params(
+            "{at?: [easting, northing] | lat?, lon?, number?: text (default next free), elevation?, description?, height?} → {handle, number, at}; \
+             interactive: pick or type locations, then elevation and description, until Enter",
+        ).interactive(|_| Ok(Box::new(PointAddM::default()))),
+        CommandSpec::new("pointexport", "Export Survey Points", run_pointexport).params(
+            "{format?: \"pnezd\"|\"pllezd\" (default pnezd), handles?: [hex] (default all survey points and POINTs), header?: bool (default true), \
+             path?: file to write (desktop; the web downloads it), name?: download name} → {text, count, name}",
+        ).noundo(),
+        CommandSpec::new("pointimport", "Import Points", run_pointimport).alias(&["importpoints", "pnezd"]).params(
         "{text: file contents, format?: \"auto\"|\"pnezd\"|\"pllezd\" (point, lat, long, elevation, description; default auto), \
          height?: label text height (default 2), labels?: bool (default true), atElevation?: bool (points at their elevation; default \
          false: Z 0, elevation shown as a label)} → {imported, format, skipped: [{line, reason}], westAssumed, bounds: [xmin, ymin, xmax, ymax]}",
-    )]
+        ),
+    ]
 }
 
 /// The coordinate pair a file gives.
@@ -191,8 +217,8 @@ fn ensure_layer(s: &mut Session, name: &str, aci: i16) -> Result<()> {
     Ok(())
 }
 
-fn text(at: Vec3, height: f64, value: &str, style: &str) -> EntityKind {
-    EntityKind::Text(Text {
+fn text(at: Vec3, height: f64, value: &str, style: &str) -> Text {
+    Text {
         insert: at,
         align_pt: None,
         height,
@@ -203,12 +229,150 @@ fn text(at: Vec3, height: f64, value: &str, style: &str) -> EntityKind {
         style: style.into(),
         halign: HAlign::Left,
         valign: VAlign::Baseline,
-    })
+    }
 }
 
-/// Shorter elevation text: no trailing zeros past two decimals.
+/// Elevation as shown in the label and written to a file.
 fn elev_text(z: f64) -> String {
     format!("{z:.2}")
+}
+
+/// Where each label sits from the point, in label heights: number above right, elevation and
+/// description below it.
+fn label_offsets(h: f64) -> [(&'static str, &'static str, Vec2); 3] {
+    [
+        (TAG_NUMBER, "PNT-NO", Vec2::new(0.7 * h, 0.28 * h)),
+        (TAG_ELEV, "PNT-ELEV", Vec2::new(0.7 * h, -h)),
+        (TAG_DESC, "PNT-DESC", Vec2::new(0.7 * h, -2.4 * h)),
+    ]
+}
+
+/// The layers, the point style and block SVYPT, made the first time a survey point is placed.
+fn prepare(s: &mut Session, height: f64) -> Result<()> {
+    for (name, aci) in LAYERS {
+        ensure_layer(s, name, aci)?;
+    }
+    let style = s.doc()?.header.str("TEXTSTYLE", "Standard");
+    let d = s.doc_mut()?;
+    // Points shown as an X, sized with the labels, unless the drawing already chose a style.
+    if d.header.i64("PDMODE", 0) == 0 {
+        d.header.set_i64("PDMODE", 3);
+        d.header.set_f64("PDSIZE", height * 0.8);
+    }
+    d.header.set_f64(HEIGHT_VAR, height);
+    if d.block(BLOCK).is_none() {
+        let mut b = Block::new(BLOCK);
+        b.description = "Survey point: number, elevation, description".into();
+        let mut push = |d: &mut cadcraft_doc::Drawing, kind: EntityKind| {
+            let handle = d.new_handle();
+            b.entities.push(Entity { handle, common: Common::default(), kind });
+        };
+        push(d, EntityKind::Point(Point { p: Vec3::ZERO, angle: 0.0 }));
+        for (tag, _, off) in label_offsets(2.0) {
+            let prompt = match tag {
+                TAG_NUMBER => "Point number",
+                TAG_ELEV => "Elevation",
+                _ => "Description",
+            };
+            push(
+                d,
+                EntityKind::AttDef(Attrib {
+                    tag: tag.into(),
+                    text: text(off.to3(0.0), 2.0, "", &style),
+                    invisible: false,
+                    constant: false,
+                    prompt: prompt.into(),
+                    props: Default::default(),
+                    multiline: None,
+                    modes: Default::default(),
+                }),
+            );
+        }
+        d.blocks.insert(BLOCK.into(), Arc::new(b));
+    }
+    Ok(())
+}
+
+/// One survey point to place.
+pub struct NewPoint<'a> {
+    pub at: Vec2,
+    pub z: f64,
+    pub number: &'a str,
+    pub elevation: Option<f64>,
+    pub description: &'a str,
+    pub height: f64,
+}
+
+/// Place a survey point (call [`prepare`] first): a SVYPT reference on PNTS with its labels.
+fn place(s: &mut Session, pt: &NewPoint<'_>, style: &str) -> Result<cadcraft_doc::Handle> {
+    let attribs = label_offsets(pt.height)
+        .into_iter()
+        .map(|(tag, layer, off)| {
+            let value = match tag {
+                TAG_NUMBER => pt.number.to_string(),
+                TAG_ELEV => pt.elevation.map(elev_text).unwrap_or_default(),
+                _ => pt.description.to_string(),
+            };
+            Attrib {
+                tag: tag.into(),
+                text: text((pt.at + off).to3(pt.z), pt.height, &value, style),
+                invisible: false,
+                constant: false,
+                prompt: String::new(),
+                props: cadcraft_doc::AttribProps { layer: Some(layer.into()), ..Default::default() },
+                multiline: None,
+                modes: Default::default(),
+            }
+        })
+        .collect();
+    let d = s.doc_mut()?;
+    let saved = d.header.str("CLAYER", "0");
+    d.header.set_str("CLAYER", "PNTS");
+    let added = s.add_entity(EntityKind::Insert(Insert { block: BLOCK.into(), insert: pt.at.to3(pt.z), attribs, ..Insert::default() }));
+    s.doc_mut()?.header.set_str("CLAYER", &saved);
+    added
+}
+
+/// A survey point as read back from the drawing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SurveyPoint {
+    pub number: String,
+    pub at: Vec3,
+    pub elevation: Option<f64>,
+    pub description: String,
+}
+
+/// The survey point an entity is: a SVYPT reference (its attributes), or a plain POINT (no
+/// number; its Z as the elevation when not 0).
+fn survey_point(e: &Entity) -> Option<SurveyPoint> {
+    match &e.kind {
+        EntityKind::Insert(i) if i.block.eq_ignore_ascii_case(BLOCK) => {
+            let get =
+                |tag: &str| i.attribs.iter().find(|a| a.tag.eq_ignore_ascii_case(tag)).map(|a| a.text.value.trim().to_string()).unwrap_or_default();
+            let elev = get(TAG_ELEV);
+            Some(SurveyPoint {
+                number: get(TAG_NUMBER),
+                at: i.insert,
+                elevation: elev.parse::<f64>().ok().filter(|v| v.is_finite()).or((i.insert.z != 0.0).then_some(i.insert.z)),
+                description: get(TAG_DESC),
+            })
+        }
+        EntityKind::Point(p) => {
+            Some(SurveyPoint { number: String::new(), at: p.p, elevation: (p.p.z != 0.0).then_some(p.p.z), description: String::new() })
+        }
+        _ => None,
+    }
+}
+
+/// Every survey point in model space (or the ones in `only`), in drawing order.
+pub fn survey_points(d: &cadcraft_doc::Drawing, only: Option<&[cadcraft_doc::Handle]>) -> Vec<SurveyPoint> {
+    d.model.iter().filter(|e| only.is_none_or(|hs| hs.contains(&e.handle))).filter_map(|e| survey_point(e)).collect()
+}
+
+/// The next point number: one more than the largest whole number used.
+pub fn next_number(d: &cadcraft_doc::Drawing) -> String {
+    let max = survey_points(d, None).iter().filter_map(|p| p.number.parse::<u64>().ok()).max().unwrap_or(0);
+    (max.saturating_add(1)).to_string()
 }
 
 fn run_pointimport(s: &mut Session, p: &Value) -> Result<Value> {
@@ -232,7 +396,6 @@ fn run_pointimport(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let labels = p.get("labels").and_then(Value::as_bool).unwrap_or(true);
     let at_elevation = p.get("atElevation").and_then(Value::as_bool).unwrap_or(false);
-    // To easting/northing.
     let mut west_assumed = 0usize;
     let mut points: Vec<(Row, f64, f64)> = Vec::with_capacity(rows.len());
     let mut bad_rows: Vec<(usize, String)> = Vec::new();
@@ -257,49 +420,29 @@ fn run_pointimport(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
     }
+    prepare(s, height)?;
     let style = s.doc()?.header.str("TEXTSTYLE", "Standard");
-    for (name, aci) in LAYERS {
-        ensure_layer(s, name, aci)?;
-    }
-    // Points shown as an X, sized with the labels, unless the drawing already chose a style.
-    {
-        let h = &mut s.doc_mut()?.header;
-        if h.i64("PDMODE", 0) == 0 {
-            h.set_i64("PDMODE", 3);
-            h.set_f64("PDSIZE", height * 0.8);
-        }
-    }
-    let saved_layer = s.doc()?.header.str("CLAYER", "0");
     let mut bounds = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
-    let result: Result<()> = (|| {
-        for (layer, part) in [("PNTS", 0), ("PNT-NO", 1), ("PNT-ELEV", 2), ("PNT-DESC", 3)] {
-            if part > 0 && !labels {
-                break;
-            }
-            s.doc_mut()?.header.set_str("CLAYER", layer);
-            for (r, e, n) in &points {
-                let z = if at_elevation { r.z.unwrap_or(0.0) } else { 0.0 };
-                let off = height * 0.7;
-                let kind = match part {
-                    0 => {
-                        bounds = [bounds[0].min(*e), bounds[1].min(*n), bounds[2].max(*e), bounds[3].max(*n)];
-                        EntityKind::Point(Point { p: Vec3::new(*e, *n, z), angle: 0.0 })
-                    }
-                    1 => text(Vec3::new(e + off, n + off * 0.4, z), height, &r.number, &style),
-                    2 => match r.z {
-                        Some(el) => text(Vec3::new(e + off, n - height * 1.0, z), height, &elev_text(el), &style),
-                        None => continue,
-                    },
-                    _ if r.desc.is_empty() => continue,
-                    _ => text(Vec3::new(e + off, n - height * 2.4, z), height, &r.desc, &style),
-                };
-                s.add_entity(kind)?;
-            }
+    for (r, e, n) in &points {
+        bounds = [bounds[0].min(*e), bounds[1].min(*n), bounds[2].max(*e), bounds[3].max(*n)];
+        let (number, desc, elev) = if labels { (r.number.as_str(), r.desc.as_str(), r.z) } else { ("", "", None) };
+        let h = place(
+            s,
+            &NewPoint {
+                at: Vec2::new(*e, *n),
+                z: if at_elevation { r.z.unwrap_or(0.0) } else { 0.0 },
+                number,
+                elevation: elev,
+                description: desc,
+                height,
+            },
+            &style,
+        )?;
+        // Without labels the values are still kept, as invisible attributes.
+        if !labels {
+            set_invisible_values(s, h, r)?;
         }
-        Ok(())
-    })();
-    s.doc_mut()?.header.set_str("CLAYER", &saved_layer);
-    result?;
+    }
     let reported: Vec<Value> =
         skipped.iter().chain(bad_rows.iter()).take(MAX_REPORTED).map(|(line, why)| json!({ "line": line, "reason": why })).collect();
     Ok(json!({
@@ -310,6 +453,245 @@ fn run_pointimport(s: &mut Session, p: &Value) -> Result<Value> {
         "westAssumed": west_assumed,
         "bounds": bounds,
     }))
+}
+
+/// Labels off: the point keeps its number, elevation and description as invisible attributes.
+fn set_invisible_values(s: &mut Session, h: cadcraft_doc::Handle, r: &Row) -> Result<()> {
+    s.doc_mut()?.modify_entity(h, |e| {
+        if let EntityKind::Insert(i) = &mut e.kind {
+            for a in &mut i.attribs {
+                a.text.value = match a.tag.as_str() {
+                    TAG_NUMBER => r.number.clone(),
+                    TAG_ELEV => r.z.map(elev_text).unwrap_or_default(),
+                    _ => r.desc.clone(),
+                };
+                a.invisible = true;
+            }
+        }
+    })?;
+    Ok(())
+}
+
+const ADD: &str = "pointadd";
+
+fn run_pointadd(s: &mut Session, p: &Value) -> Result<Value> {
+    let at = match point_param(p, "at") {
+        Some(at) => at,
+        None => {
+            let (Some(lat), Some(lon)) = (p.get("lat").and_then(Value::as_f64), p.get("lon").and_then(Value::as_f64)) else {
+                return Err(bad(ADD, "give `at` [easting, northing], or `lat` and `lon`"));
+            };
+            let zone = zone_of(s.doc()?).ok_or_else(|| bad(ADD, "latitude/longitude need a Texas State Plane zone (Insert ▸ Texas State Plane)"))?;
+            let lon = if lon > 0.0 { -lon } else { lon };
+            let (e, n) = zone.forward(lat, lon).ok_or_else(|| bad(ADD, "latitude/longitude out of range"))?;
+            Vec2::new(e, n)
+        }
+    };
+    if !(at.x.is_finite() && at.y.is_finite()) {
+        return Err(bad(ADD, "`at` must be a point"));
+    }
+    let height = p.get("height").and_then(Value::as_f64).unwrap_or_else(|| s.doc().map(|d| d.header.f64(HEIGHT_VAR, 2.0)).unwrap_or(2.0));
+    if !(height.is_finite() && height > 0.0) {
+        return Err(bad(ADD, "`height` must be greater than zero"));
+    }
+    let number = match str_param(p, "number").map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => n.to_string(),
+        None => {
+            p.get("number").and_then(Value::as_u64).map(|n| n.to_string()).unwrap_or_else(|| s.doc().map(next_number).unwrap_or_else(|_| "1".into()))
+        }
+    };
+    let elevation =
+        p.get("elevation").and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|t| t.trim().parse().ok()))).filter(|v: &f64| v.is_finite());
+    let description = str_param(p, "description").unwrap_or("").to_string();
+    prepare(s, height)?;
+    let style = s.doc()?.header.str("TEXTSTYLE", "Standard");
+    let h = place(s, &NewPoint { at, z: 0.0, number: &number, elevation, description: &description, height }, &style)?;
+    Ok(json!({ "handle": h.hex(), "number": number, "at": [at.x, at.y] }))
+}
+
+/// POINTADD at the command line: a location (picked or typed; `L` for latitude/longitude), the
+/// elevation and the description, then the next point, until Enter.
+#[derive(Default)]
+struct PointAddM {
+    stage: Stage,
+    at: Option<Vec2>,
+    /// Defaults carried to the next point.
+    elevation: Option<f64>,
+    description: String,
+    added: usize,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    #[default]
+    Location,
+    LatLong,
+    Elevation,
+    Description,
+}
+
+impl Interactive for PointAddM {
+    fn name(&self) -> &'static str {
+        "POINTADD"
+    }
+    fn prompt(&self, s: &Session) -> Prompt {
+        let next = s.doc().map(next_number).unwrap_or_default();
+        match self.stage {
+            Stage::Location => {
+                Prompt::new(format!("Point {next}: specify location (click, or type easting,northing)"), Accept::POINT).kw(&["Latlong"])
+            }
+            Stage::LatLong => Prompt::new(format!("Point {next}: enter latitude,longitude"), Accept::TEXT),
+            Stage::Elevation => {
+                let d = self.elevation.map(elev_text).unwrap_or_else(|| ".".into());
+                Prompt::new("Enter elevation (. for none)", Accept { point: false, number: true, text: true, select: false, enter: true }).default(d)
+            }
+            Stage::Description => Prompt::new("Enter description", Accept::TEXT).default(self.description.clone()),
+        }
+    }
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match (self.stage, i) {
+            (_, Input::Cancel) => Ok(Step::Cancel),
+            (Stage::Location, Input::Point(p)) => {
+                self.at = Some(p);
+                self.stage = Stage::Elevation;
+                Ok(Step::Continue)
+            }
+            (Stage::Location, Input::Keyword(k)) if k.eq_ignore_ascii_case("latlong") || k.eq_ignore_ascii_case("l") => {
+                self.stage = Stage::LatLong;
+                Ok(Step::Continue)
+            }
+            (Stage::Location, Input::Enter) => {
+                s.echo(format!("{} survey point(s) added.", self.added));
+                Ok(Step::Done)
+            }
+            (Stage::LatLong, Input::Text(t)) => {
+                let parts: Vec<&str> = t.split([',', ' ', ';', '\t']).filter(|x| !x.trim().is_empty()).collect();
+                let ll = match parts.as_slice() {
+                    [a, b] => coordinate(a).zip(coordinate(b)).map(|((lat, _), (lon, _))| (lat, lon)),
+                    _ => None,
+                };
+                let zone = s.doc().ok().and_then(zone_of);
+                match (ll, zone) {
+                    (Some((lat, lon)), Some(z)) => match z.forward(lat, if lon > 0.0 { -lon } else { lon }) {
+                        Some((e, n)) => {
+                            self.at = Some(Vec2::new(e, n));
+                            self.stage = Stage::Elevation;
+                        }
+                        None => s.echo("Latitude/longitude out of range."),
+                    },
+                    (_, None) => {
+                        s.echo("Set a Texas State Plane zone first (Insert ▸ Texas State Plane).");
+                        self.stage = Stage::Location;
+                    }
+                    (None, _) => s.echo("Type latitude,longitude, e.g. 29.7604,-95.3698"),
+                }
+                Ok(Step::Continue)
+            }
+            (Stage::LatLong, Input::Enter) => {
+                self.stage = Stage::Location;
+                Ok(Step::Continue)
+            }
+            (Stage::Elevation, Input::Enter) => {
+                self.stage = Stage::Description;
+                Ok(Step::Continue)
+            }
+            (Stage::Elevation, Input::Text(t)) => {
+                let t = t.trim();
+                if t == "." || t.is_empty() {
+                    self.elevation = None;
+                } else if let Ok(v) = t.parse::<f64>() {
+                    self.elevation = v.is_finite().then_some(v);
+                } else {
+                    s.echo("Type a number, or . for no elevation.");
+                    return Ok(Step::Continue);
+                }
+                self.stage = Stage::Description;
+                Ok(Step::Continue)
+            }
+            (Stage::Description, Input::Enter) => self.finish(s),
+            (Stage::Description, Input::Text(t)) => {
+                self.description = t.trim().to_string();
+                self.finish(s)
+            }
+            _ => Ok(Step::Continue),
+        }
+    }
+}
+
+impl PointAddM {
+    fn finish(&mut self, s: &mut Session) -> Result<Step> {
+        if let Some(at) = self.at.take() {
+            let mut p = json!({ "at": [at.x, at.y], "description": self.description });
+            if let Some(z) = self.elevation {
+                p["elevation"] = json!(z);
+            }
+            let r = run_pointadd(s, &p)?;
+            self.added += 1;
+            s.echo(format!("Point {} added.", r["number"].as_str().unwrap_or("")));
+        }
+        self.stage = Stage::Location;
+        Ok(Step::Continue)
+    }
+}
+
+/// A CSV field: quoted when it holds a comma, a quote or a line break.
+fn csv(f: &str) -> String {
+    if f.contains([',', '"', '\n', '\r']) { format!("\"{}\"", f.replace('"', "\"\"")) } else { f.to_string() }
+}
+
+const EXPORT: &str = "pointexport";
+
+fn run_pointexport(s: &mut Session, p: &Value) -> Result<Value> {
+    let latlong = match str_param(p, "format").map(str::to_ascii_lowercase).as_deref() {
+        None | Some("pnezd") | Some("") => false,
+        Some("pllezd" | "plled" | "latlong") => true,
+        Some(other) => return Err(bad(EXPORT, format!("unknown format {other}: pnezd or pllezd"))),
+    };
+    let only: Option<Vec<cadcraft_doc::Handle>> = p.get("handles").and_then(Value::as_array).map(|a| {
+        a.iter().filter_map(|v| v.as_str().and_then(cadcraft_doc::Handle::parse_hex).or_else(|| v.as_u64().map(cadcraft_doc::Handle))).collect()
+    });
+    let d = s.doc()?;
+    let zone = zone_of(d);
+    if latlong && zone.is_none() {
+        return Err(bad(EXPORT, "latitude/longitude need a Texas State Plane zone (Insert ▸ Texas State Plane)"));
+    }
+    let pts = survey_points(d, only.as_deref());
+    if pts.is_empty() {
+        return Err(bad(EXPORT, "no survey points to export"));
+    }
+    let mut out = String::new();
+    if p.get("header").and_then(Value::as_bool).unwrap_or(true) {
+        out += if latlong { "Point,Latitude,Longitude,Elevation,Description\r\n" } else { "Point,Northing,Easting,Elevation,Description\r\n" };
+    }
+    let mut auto = 0u64;
+    for pt in &pts {
+        let number = if pt.number.is_empty() {
+            auto += 1;
+            format!("P{auto}")
+        } else {
+            pt.number.clone()
+        };
+        let elev = pt.elevation.map(elev_text).unwrap_or_default();
+        let (a, b) = match (latlong, zone) {
+            (true, Some(z)) => match z.inverse(pt.at.x, pt.at.y) {
+                Some((lat, lon)) => (format!("{lat:.8}"), format!("{lon:.8}")),
+                None => continue,
+            },
+            _ => (format!("{:.4}", pt.at.y), format!("{:.4}", pt.at.x)),
+        };
+        out += &format!("{},{a},{b},{elev},{}\r\n", csv(&number), csv(&pt.description));
+    }
+    let name =
+        str_param(p, "name").map(str::to_string).unwrap_or_else(|| if latlong { "points-latlong.csv".into() } else { "points-pnezd.csv".into() });
+    if let Some(path) = str_param(p, "path").map(str::trim).filter(|x| !x.is_empty()) {
+        #[cfg(not(target_arch = "wasm32"))]
+        std::fs::write(path, out.as_bytes()).map_err(|e| bad(EXPORT, format!("{path}: {e}")))?;
+        #[cfg(target_arch = "wasm32")]
+        let _ = path;
+    } else if let Some(deliver) = super::file::deliver() {
+        deliver(&name, "text/csv", out.as_bytes()).map_err(|e| bad(EXPORT, e))?;
+    }
+    Ok(json!({ "text": out, "count": pts.len(), "name": name }))
 }
 
 #[cfg(test)]

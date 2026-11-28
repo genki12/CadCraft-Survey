@@ -66,30 +66,33 @@ fn geomap_attaches_behind_everything_on_layer_aerial() {
     assert!(s.execute("geomap.url", &json!({ "bounds": [5, 5, 1, 1] })).is_err());
 }
 
+fn survey(s: &Session) -> Vec<cadcraft_engine::cmd::points::SurveyPoint> {
+    cadcraft_engine::cmd::points::survey_points(s.doc().unwrap(), None)
+}
+
 #[test]
 fn pointimport_reads_both_formats() {
     hooks();
     let mut s = Session::new();
-    let ne = "PNT,NORTHING,EASTING,ELEV,DESC\n101,13841753.5047,3120040.1766,45.20,IRF\n102,13841800,3120100,,FENCE COR\n";
+    let ne = "PNT,NORTHING,EASTING,ELEV,DESC\n101,13841753.5047,3120040.1766,45.20,IRF\n102,13841800,3120100,,\"FENCE, COR\"\n";
     let r = s.execute("pointimport", &json!({ "text": ne })).unwrap();
     assert_eq!((r["imported"].as_u64(), r["format"].as_str(), r["skippedCount"].as_u64()), (Some(2), Some("pnezd"), Some(1)));
-    let d = s.doc().unwrap();
-    let pts: Vec<_> = d.model.iter().filter(|e| matches!(e.kind, EntityKind::Point(_))).collect();
+    let pts = survey(&s);
     assert_eq!(pts.len(), 2);
-    assert_eq!(pts[0].common.layer, "PNTS");
-    let EntityKind::Point(p) = &pts[0].kind else { unreachable!() };
-    assert_eq!((p.p.x, p.p.y), (3120040.1766, 13841753.5047), "easting is X, northing is Y");
-    let texts: Vec<String> = d
-        .model
-        .iter()
-        .filter_map(|e| if let EntityKind::Text(t) = &e.kind { Some(format!("{}:{}", e.common.layer, t.value)) } else { None })
-        .collect();
-    assert_eq!(texts, ["PNT-NO:101", "PNT-NO:102", "PNT-ELEV:45.20", "PNT-DESC:IRF", "PNT-DESC:FENCE COR"]);
+    assert_eq!((pts[0].number.as_str(), pts[0].at.x, pts[0].at.y, pts[0].elevation), ("101", 3120040.1766, 13841753.5047, Some(45.2)));
+    assert_eq!((pts[1].elevation, pts[1].description.as_str()), (None, "FENCE, COR"));
+    let d = s.doc().unwrap();
+    let first = d.model.iter().next().unwrap();
+    assert_eq!(first.common.layer, "PNTS");
+    let EntityKind::Insert(ins) = &first.kind else { panic!("a survey point is a block reference") };
+    let layers: Vec<_> = ins.attribs.iter().map(|a| (a.tag.clone(), a.props.layer.clone().unwrap_or_default(), a.text.value.clone())).collect();
+    assert_eq!(layers[0], ("PN".into(), "PNT-NO".into(), "101".into()));
+    assert_eq!(layers[1], ("ELEV".into(), "PNT-ELEV".into(), "45.20".into()));
     assert_eq!(d.header.i64("PDMODE", 0), 3);
     assert_eq!(d.header.str("CLAYER", "?"), "0");
     // One undo takes the whole import away.
     s.execute("u", &json!({})).unwrap();
-    assert_eq!(s.doc().unwrap().model.iter().count(), 0);
+    assert_eq!(survey(&s).len(), 0);
 
     // Latitude/longitude needs the zone; a longitude without its minus sign is read as west.
     let ll = "1,29.76,-95.37,10,A\n2,29°45'36\"N,95°22'12\"W,11,B\n3,29.76,95.37,12,C\n";
@@ -97,8 +100,64 @@ fn pointimport_reads_both_formats() {
     s.execute("geographiclocation", &json!({ "epsg": 2278 })).unwrap();
     let r = s.execute("pointimport", &json!({ "text": ll, "labels": false })).unwrap();
     assert_eq!((r["format"].as_str(), r["imported"].as_u64(), r["westAssumed"].as_u64()), (Some("pllezd"), Some(3), Some(1)));
-    for e in s.doc().unwrap().model.iter() {
-        let EntityKind::Point(p) = &e.kind else { panic!("labels were off") };
-        assert!((p.p.x - 3120040.1766).abs() < 0.01 && (p.p.y - 13841753.5047).abs() < 0.01);
+    for p in survey(&s) {
+        assert!((p.at.x - 3120040.1766).abs() < 0.01 && (p.at.y - 13841753.5047).abs() < 0.01);
+        assert!(!p.number.is_empty(), "labels off still keeps the values");
     }
+}
+
+#[test]
+fn pointadd_numbers_points_and_export_round_trips() {
+    hooks();
+    let mut s = Session::new();
+    s.execute("geographiclocation", &json!({ "epsg": 2278 })).unwrap();
+    s.execute("pointimport", &json!({ "text": "7,13841753.5047,3120040.1766,45.2,IRF\n" })).unwrap();
+    let r = s.execute("pointadd", &json!({ "at": [3120100.0, 13841800.0], "elevation": 44.5, "description": "TBM, NAIL" })).unwrap();
+    assert_eq!(r["number"].as_str(), Some("8"), "next free number");
+    let r = s.execute("pointadd", &json!({ "lat": 29.76, "lon": -95.37, "number": "A1" })).unwrap();
+    assert_eq!(r["number"].as_str(), Some("A1"));
+    // Plain POINTs export too, numbered P1...
+    s.execute("point", &json!({ "at": [3120000.0, 13841700.0] })).unwrap();
+
+    let ne = s.execute("pointexport", &json!({})).unwrap();
+    let text = ne["text"].as_str().unwrap();
+    assert_eq!(ne["count"].as_u64(), Some(4));
+    assert!(text.starts_with("Point,Northing,Easting,Elevation,Description\r\n7,13841753.5047,3120040.1766,45.20,IRF\r\n"), "{text}");
+    assert!(text.contains("8,13841800.0000,3120100.0000,44.50,\"TBM, NAIL\""), "{text}");
+    assert!(text.contains("P1,13841700.0000,3120000.0000,,"), "{text}");
+
+    // Export, import again elsewhere: the same points.
+    let mut t = Session::new();
+    t.execute("pointimport", &json!({ "text": text })).unwrap();
+    let (a, b) = (survey(&s), survey(&t));
+    assert_eq!(a.len(), b.len());
+    for (p, q) in a.iter().zip(&b) {
+        assert!((p.at.x - q.at.x).abs() < 1e-3 && (p.at.y - q.at.y).abs() < 1e-3 && p.description == q.description, "{p:?} {q:?}");
+    }
+    let ll = s.execute("pointexport", &json!({ "format": "pllezd", "header": false })).unwrap();
+    assert!(ll["text"].as_str().unwrap().starts_with("7,29.76000000,-95.37000000,45.20,IRF"), "{}", ll["text"]);
+    // Only the chosen ones.
+    let h = r["handle"].as_str().unwrap();
+    assert_eq!(s.execute("pointexport", &json!({ "handles": [h] })).unwrap()["count"].as_u64(), Some(1));
+}
+
+#[test]
+fn point_labels_follow_their_layers_and_the_point() {
+    use cadcraft_engine::render::{Options, build};
+    hooks();
+    let mut s = Session::new();
+    s.execute("pointadd", &json!({ "at": [100.0, 200.0], "number": "1", "elevation": 10, "description": "IRF" })).unwrap();
+    let texts = |s: &Session| build(s.doc().unwrap(), &cadcraft_engine::doc::Space::Model, &Options::default()).prims.len();
+    let all = texts(&s);
+    assert!(all > 0);
+    s.execute("layer.set", &json!({ "name": "PNT-DESC", "on": false })).unwrap();
+    assert!(texts(&s) < all, "turning PNT-DESC off hides the descriptions");
+    // MOVE takes the labels along.
+    let h = s.doc().unwrap().model.iter().next().unwrap().handle.hex();
+    s.execute("move", &json!({ "handles": [h], "from": [0, 0], "to": [50, 0] })).unwrap();
+    let p = survey(&s).pop().unwrap();
+    assert_eq!((p.at.x, p.number.as_str()), (150.0, "1"));
+    let d = s.doc().unwrap();
+    let EntityKind::Insert(i) = &d.model.iter().next().unwrap().kind else { panic!() };
+    assert!(i.attribs.iter().all(|a| a.text.insert.x > 150.0), "labels moved with the point");
 }

@@ -24,6 +24,19 @@ pub struct PointsState {
     pub file: String,
     pub status: String,
     slot: Option<FileSlot>,
+    /// Which tab: 0 import, 1 add, 2 export.
+    pub tab: usize,
+    /// Add tab: number (empty = next free), coordinates as typed, by lat/long or northing/easting.
+    pub add_number: String,
+    pub add_latlong: bool,
+    pub add_a: String,
+    pub add_b: String,
+    pub add_elev: String,
+    pub add_desc: String,
+    /// Export tab: lat/long instead of northing/easting, only the selection, a header row.
+    pub exp_latlong: bool,
+    pub exp_selected: bool,
+    pub exp_header: bool,
 }
 
 impl Default for PointsState {
@@ -37,6 +50,16 @@ impl Default for PointsState {
             file: String::new(),
             status: String::new(),
             slot: None,
+            tab: 0,
+            add_number: String::new(),
+            add_latlong: false,
+            add_a: String::new(),
+            add_b: String::new(),
+            add_elev: String::new(),
+            add_desc: String::new(),
+            exp_latlong: false,
+            exp_selected: false,
+            exp_header: true,
         }
     }
 }
@@ -172,53 +195,75 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     let mut pick = false;
     let mut go = false;
     let has_zone = app.session.doc().ok().and_then(cadcraft_engine::cmd::geo::zone_of).map(|z| z.label());
-    egui::Window::new(crate::tl!("Import Points")).id(egui::Id::unique("points_dialog")).open(open).default_width(560.0).collapsible(false).show(
+    let mut add = false;
+    let mut pick_in_drawing = false;
+    let mut export = false;
+    let next = app.session.doc().map(cadcraft_engine::cmd::points::next_number).unwrap_or_default();
+    let selected = app.session.doc().map(|d| cadcraft_engine::cmd::points::survey_points(d, Some(&app.session.selection())).len()).unwrap_or(0);
+    let total = app.session.doc().map(|d| cadcraft_engine::cmd::points::survey_points(d, None).len()).unwrap_or(0);
+    egui::Window::new(crate::tl!("Survey Points")).id(egui::Id::unique("points_dialog")).open(open).default_width(560.0).collapsible(false).show(
         ctx,
         |ui| {
-            ui.label(crate::tl!("Format"));
-            for (i, (_, label)) in FORMATS.iter().enumerate() {
-                ui.radio_value(&mut app.points.format, i, crate::i18n::t(label));
-            }
-            ui.label(
-                egui::RichText::new(match &has_zone {
-                    Some(z) => format!("Latitude/longitude are converted to {z}."),
-                    None => "Latitude/longitude need a Texas State Plane zone (globe button) first.".into(),
-                })
-                .small()
-                .weak(),
-            );
-            ui.separator();
             ui.horizontal(|ui| {
-                ui.label(crate::tl!("Label height"));
-                ui.add(egui::DragValue::new(&mut app.points.height).speed(0.1).range(0.01..=1000.0));
-                ui.checkbox(&mut app.points.labels, crate::tl!("Labels (number, elevation, description)"));
-            });
-            ui.checkbox(&mut app.points.at_elevation, crate::tl!("Place points at their elevation (3D); otherwise at Z 0"));
-            ui.separator();
-            ui.horizontal(|ui| {
-                pick = ui.add_enabled(app.points.slot.is_none(), egui::Button::new(crate::tl!("Choose file…"))).clicked();
-                if !app.points.file.is_empty() {
-                    ui.label(&app.points.file);
+                for (i, l) in ["Import", "Add", "Export"].iter().enumerate() {
+                    if ui.selectable_label(app.points.tab == i, crate::i18n::t(l)).clicked() {
+                        app.points.tab = i;
+                    }
                 }
             });
-            ui.label(egui::RichText::new(crate::tl!("…or paste the points here (comma, tab or space separated; a header line is skipped):")).small());
-            egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                ui.add(
-                    egui::TextEdit::multiline(&mut app.points.text)
-                        .code_editor()
-                        .desired_rows(10)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("101,13841753.50,3120040.18,45.20,IRF 1/2\n102,29.7604,-95.3698,44.10,FENCE COR"),
+            ui.separator();
+            if app.points.tab == 1 {
+                add_tab(app, ui, &next, has_zone.as_deref(), &mut add, &mut pick_in_drawing);
+            } else if app.points.tab == 2 {
+                export_tab(app, ui, selected, total, has_zone.as_deref(), &mut export);
+            } else {
+                ui.label(crate::tl!("Format"));
+                for (i, (_, label)) in FORMATS.iter().enumerate() {
+                    ui.radio_value(&mut app.points.format, i, crate::i18n::t(label));
+                }
+                ui.label(
+                    egui::RichText::new(match &has_zone {
+                        Some(z) => format!("Latitude/longitude are converted to {z}."),
+                        None => "Latitude/longitude need a Texas State Plane zone (globe button) first.".into(),
+                    })
+                    .small()
+                    .weak(),
                 );
-            });
-            ui.horizontal(|ui| {
-                go = ui.add_enabled(!app.points.text.trim().is_empty(), egui::Button::new(crate::tl!("Import"))).clicked();
-                if ui.button(crate::tl!("Clear")).clicked() {
-                    app.points.text.clear();
-                    app.points.file.clear();
-                    app.points.status.clear();
-                }
-            });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label(crate::tl!("Label height"));
+                    ui.add(egui::DragValue::new(&mut app.points.height).speed(0.1).range(0.01..=1000.0));
+                    ui.checkbox(&mut app.points.labels, crate::tl!("Labels (number, elevation, description)"));
+                });
+                ui.checkbox(&mut app.points.at_elevation, crate::tl!("Place points at their elevation (3D); otherwise at Z 0"));
+                ui.separator();
+                ui.horizontal(|ui| {
+                    pick = ui.add_enabled(app.points.slot.is_none(), egui::Button::new(crate::tl!("Choose file…"))).clicked();
+                    if !app.points.file.is_empty() {
+                        ui.label(&app.points.file);
+                    }
+                });
+                ui.label(
+                    egui::RichText::new(crate::tl!("…or paste the points here (comma, tab or space separated; a header line is skipped):")).small(),
+                );
+                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut app.points.text)
+                            .code_editor()
+                            .desired_rows(10)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("101,13841753.50,3120040.18,45.20,IRF 1/2\n102,29.7604,-95.3698,44.10,FENCE COR"),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    go = ui.add_enabled(!app.points.text.trim().is_empty(), egui::Button::new(crate::tl!("Import"))).clicked();
+                    if ui.button(crate::tl!("Clear")).clicked() {
+                        app.points.text.clear();
+                        app.points.file.clear();
+                        app.points.status.clear();
+                    }
+                });
+            }
             if !app.points.status.is_empty() {
                 ui.separator();
                 ui.label(egui::RichText::new(&app.points.status).small());
@@ -230,5 +275,121 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     }
     if go {
         import(app);
+    }
+    if add {
+        add_point(app);
+    }
+    if pick_in_drawing {
+        app.points.status = "Click points in the drawing (or type easting,northing; L for latitude/longitude); Enter ends.".into();
+        app.start("pointadd");
+    }
+    if export {
+        export_points(app);
+    }
+}
+
+fn add_tab(app: &mut CadApp, ui: &mut egui::Ui, next: &str, zone: Option<&str>, add: &mut bool, pick: &mut bool) {
+    let p = &mut app.points;
+    ui.horizontal(|ui| {
+        ui.label(crate::tl!("Point number"));
+        ui.add(egui::TextEdit::singleline(&mut p.add_number).desired_width(90.0).hint_text(next));
+        ui.label(egui::RichText::new(crate::tl!("(blank: next free number)")).small().weak());
+    });
+    ui.horizontal(|ui| {
+        ui.radio_value(&mut p.add_latlong, false, crate::tl!("Northing / Easting"));
+        ui.add_enabled_ui(zone.is_some(), |ui| ui.radio_value(&mut p.add_latlong, true, crate::tl!("Latitude / Longitude")));
+    });
+    let (la, lb) = if p.add_latlong { ("Latitude", "Longitude") } else { ("Northing", "Easting") };
+    egui::Grid::new("add_point_grid").num_columns(2).show(ui, |ui| {
+        ui.label(crate::i18n::t(la));
+        ui.add(egui::TextEdit::singleline(&mut p.add_a).desired_width(180.0));
+        ui.end_row();
+        ui.label(crate::i18n::t(lb));
+        ui.add(egui::TextEdit::singleline(&mut p.add_b).desired_width(180.0));
+        ui.end_row();
+        ui.label(crate::tl!("Elevation"));
+        ui.add(egui::TextEdit::singleline(&mut p.add_elev).desired_width(110.0).hint_text("optional"));
+        ui.end_row();
+        ui.label(crate::tl!("Description"));
+        ui.add(egui::TextEdit::singleline(&mut p.add_desc).desired_width(260.0));
+        ui.end_row();
+        ui.label(crate::tl!("Label height"));
+        ui.add(egui::DragValue::new(&mut p.height).speed(0.1).range(0.01..=1000.0));
+        ui.end_row();
+    });
+    ui.horizontal(|ui| {
+        *add = ui.add_enabled(!p.add_a.trim().is_empty() && !p.add_b.trim().is_empty(), egui::Button::new(crate::tl!("Add point"))).clicked();
+        *pick = ui
+            .button(crate::tl!("Pick in drawing…"))
+            .on_hover_text(crate::tl!("Click locations; the command line asks for elevation and description. Enter ends."))
+            .clicked();
+    });
+}
+
+fn add_point(app: &mut CadApp) {
+    let p = &app.points;
+    let (a, b) = (cadcraft_engine::cmd::points::coordinate(&p.add_a), cadcraft_engine::cmd::points::coordinate(&p.add_b));
+    let (Some((a, _)), Some((b, _))) = (a, b) else {
+        app.points.status = "Type both coordinates as numbers (lat/long may be degrees-minutes-seconds).".into();
+        return;
+    };
+    let mut params = if p.add_latlong { json!({ "lat": a, "lon": b }) } else { json!({ "at": [b, a] }) };
+    params["height"] = json!(p.height);
+    params["description"] = json!(p.add_desc.trim());
+    if !p.add_number.trim().is_empty() {
+        params["number"] = json!(p.add_number.trim());
+    }
+    if let Ok(z) = p.add_elev.trim().parse::<f64>() {
+        params["elevation"] = json!(z);
+    }
+    match app.run("pointadd", params) {
+        Ok(v) => {
+            app.points.status = format!("Point {} added.", v.get("number").and_then(Value::as_str).unwrap_or(""));
+            // Ready for the next one: a fresh number, the same elevation and description.
+            app.points.add_number.clear();
+            app.points.add_a.clear();
+            app.points.add_b.clear();
+        }
+        Err(e) => app.points.status = e,
+    }
+}
+
+fn export_tab(app: &mut CadApp, ui: &mut egui::Ui, selected: usize, total: usize, zone: Option<&str>, export: &mut bool) {
+    let p = &mut app.points;
+    ui.label(crate::tl!("Columns"));
+    ui.radio_value(&mut p.exp_latlong, false, crate::tl!("Point, Northing, Easting, Elevation, Description"));
+    ui.add_enabled_ui(zone.is_some(), |ui| {
+        ui.radio_value(&mut p.exp_latlong, true, crate::tl!("Point, Latitude, Longitude, Elevation, Description"))
+    });
+    ui.separator();
+    ui.radio_value(&mut p.exp_selected, false, format!("{} ({total})", crate::tl!("All survey points")));
+    ui.add_enabled_ui(selected > 0, |ui| ui.radio_value(&mut p.exp_selected, true, format!("{} ({selected})", crate::tl!("Selected points only"))));
+    ui.checkbox(&mut p.exp_header, crate::tl!("Header row"));
+    let n = if p.exp_selected { selected } else { total };
+    *export = ui.add_enabled(n > 0, egui::Button::new(crate::tl!("Export CSV…"))).clicked();
+    ui.label(egui::RichText::new(crate::tl!("Plain POINT objects export too, numbered P1, P2…")).small().weak());
+}
+
+fn export_points(app: &mut CadApp) {
+    let p = &app.points;
+    let name = if p.exp_latlong { "points-latlong.csv" } else { "points-pnezd.csv" };
+    let mut params = json!({ "format": if p.exp_latlong { "pllezd" } else { "pnezd" }, "header": p.exp_header, "name": name });
+    if p.exp_selected {
+        params["handles"] = json!(app.session.selection().iter().map(|h| h.hex()).collect::<Vec<_>>());
+    }
+    // The desktop asks where to save; the web downloads the file.
+    if !app.services.no_file_system {
+        let Some(path) = app.services.pick_save.as_ref().and_then(|pick| pick(name)) else { return };
+        params["path"] = json!(path);
+    }
+    match app.run("pointexport", params) {
+        Ok(v) => {
+            app.points.status = format!(
+                "Exported {} points to {}.",
+                v.get("count").and_then(Value::as_u64).unwrap_or(0),
+                v.get("name").and_then(Value::as_str).unwrap_or("CSV")
+            )
+        }
+        Err(e) => app.points.status = e,
     }
 }
