@@ -1477,7 +1477,8 @@ menu	View	视图
 	Edit Text	编辑文字
 	The drawing changed. Close the window and open it again.	图纸已切换。请关闭窗口后重新打开。
 	Aerial Image Request	航拍影像请求
-	Aerial Map (current view)	航拍地图（当前视图）
+	Live Aerial Background	实时航拍底图
+	Place Aerial Image (current view)	放置航拍影像（当前视图）
 	Attach Aerial Image	附着航拍影像
 	Latitude/Longitude of a Point	点的纬度/经度
 	Texas State Plane Coordinate System	德克萨斯州平面坐标系

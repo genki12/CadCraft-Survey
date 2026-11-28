@@ -129,7 +129,8 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.updates.check", "Check for Updates…", &["Help", "Check for Updates…"], None),
     ("ui.dialog.about", "About CADCraft", &["Help", "About CADCraft"], None),
     ("ui.dialog.geo", "Texas State Plane...", &["Insert", "Texas State Plane..."], None),
-    ("ui.geomap", "Aerial Map (current view)", &["Insert", "Aerial Map (current view)"], None),
+    ("ui.geolive", "Live Aerial Background", &["Insert", "Live Aerial Background"], None),
+    ("ui.geomap", "Place Aerial Image (current view)", &["Insert", "Place Aerial Image (current view)"], None),
     ("ui.dialog.commands", "Command Reference", &["Help", "CADCraft Help"], Some("F1")),
     ("ui.toggle.history", "Command History", &["Window", "Command History"], Some("F2")),
     ("ui.cmdline.lines", "Command Line History Lines", &[], None),
@@ -551,6 +552,7 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             Ok(Value::Null)
         }
         "ui.geomap" => Ok(crate::geodlg::start_fetch(app)),
+        "ui.geolive" => Ok(crate::geodlg::toggle_live(app)),
         "geomap" if params.is_null() => Ok(crate::geodlg::start_fetch(app)),
         "ui.dialog.close" => {
             app.ui.dialog = None;

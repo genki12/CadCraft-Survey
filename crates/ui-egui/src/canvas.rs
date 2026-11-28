@@ -419,6 +419,10 @@ fn paint_content_highlights(frame: &mut CanvasPaint<'_>, bg: Rgb, sel: &[Handle]
             draw_vp_content(&mut app.canvas.vp, gpu, &clipped, &f, &xf_paper, bg, app.session.settings.lwdisplay);
             masked = gpu && f.outline.is_some();
         }
+        // A geolocated drawing's live aerial background, under everything in model space.
+        if app.session.layout_space() == cadcraft_doc::Space::Model {
+            crate::geodlg::paint_live(app, painter, &xf_paper, ui.ctx());
+        }
         if app.canvas.gpu.is_some() {
             draw_list_gpu(&mut app.canvas, painter, &xf_paper, bg, app.session.settings.lwdisplay);
         } else if let Some(list) = &app.canvas.list {

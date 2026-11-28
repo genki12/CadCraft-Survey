@@ -38,6 +38,9 @@ pub struct Source {
     /// Finest ground size of a pixel the server renders, in US survey feet (0 = no limit). Esri's
     /// export answers HTTP 500 below its 30 cm cache level (1 ft/px, measured 2026-11-28).
     min_ft_per_px: f64,
+    /// Web Mercator tile cache (`{tiles}/{z}/{y}/{x}`) for the live background, and its deepest level.
+    pub tiles: &'static str,
+    pub tile_max_z: u8,
 }
 
 /// Esri World Imagery first: the most recent imagery (2023–2025 Vivid/Nearmap captures, ~0.3 m
@@ -50,6 +53,8 @@ pub const SOURCES: [Source; 2] = [
         endpoint: "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
         op: "export",
         min_ft_per_px: 1.0,
+        tiles: "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/tile",
+        tile_max_z: 19,
     },
     Source {
         id: "naip",
@@ -58,8 +63,18 @@ pub const SOURCES: [Source; 2] = [
         endpoint: "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer",
         op: "exportImage",
         min_ft_per_px: 0.0,
+        // The National Map's cached NAIP-based imagery (public domain), cached to level 16.
+        tiles: "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile",
+        tile_max_z: 16,
     },
 ];
+
+impl Source {
+    /// Finest ground size of a pixel the server renders, in drawing units (US survey feet).
+    pub fn min_unit_per_px(&self) -> f64 {
+        self.min_ft_per_px
+    }
+}
 
 pub fn source(id: &str) -> Option<&'static Source> {
     SOURCES.iter().find(|s| s.id.eq_ignore_ascii_case(id))
