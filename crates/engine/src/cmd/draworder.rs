@@ -104,6 +104,11 @@ fn reorder(s: &mut Session, hs: &[Handle], order: Order, refs: &[Handle]) -> Res
     Ok(moving.len())
 }
 
+/// Send `hs` behind everything else in the current space (GEOMAP's aerial underlays).
+pub(crate) fn send_to_back(s: &mut Session, hs: &[Handle]) -> Result<usize> {
+    reorder(s, hs, Order::Back, &[])
+}
+
 fn parse_order(p: &Value) -> Result<Order> {
     match p.get("order") {
         None | Some(Value::Null) => Ok(Order::Back),

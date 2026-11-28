@@ -143,6 +143,10 @@ pub enum Icon {
     DelConstraint,
     Parameters,
     Measure,
+    /// Texas State Plane coordinate system (a globe with a meridian and parallels).
+    Globe,
+    /// Aerial map underlay (an image tile with a road and a field).
+    Aerial,
     Distance,
     Area,
     List,
@@ -423,6 +427,26 @@ fn paint_document_tools(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32, _dim:
 fn paint_draw_tools(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32, dim: bool) {
     use Icon::*;
     match icon {
+        Globe => {
+            pen.c(12.0, 12.0, 9.0, b);
+            let meridian: Vec<(f32, f32)> = (0..=24)
+                .map(|i| {
+                    let ang = (i as f32 / 24.0) * std::f32::consts::TAU;
+                    (12.0 + 4.0 * ang.cos(), 12.0 + 9.0 * ang.sin())
+                })
+                .collect();
+            pen.poly(&meridian, true, a);
+            pen.la(3.0, 12.0, 21.0, 12.0);
+            pen.l(5.0, 7.5, 19.0, 7.5);
+            pen.l(5.0, 16.5, 19.0, 16.5);
+        }
+        Aerial => {
+            pen.rect(3.0, 4.0, 18.0, 16.0, b);
+            pen.poly(&[(3.0, 15.0), (10.0, 11.0), (21.0, 13.0)], false, a);
+            pen.la(14.0, 4.0, 11.0, 20.0);
+            pen.rect(15.0, 6.0, 4.0, 4.0, b);
+            pen.dot(7.0, 8.0);
+        }
         Help => {
             pen.c(12.0, 12.0, 9.0, b);
             pen.text(12.0, 12.5, "?", 12.0, b);

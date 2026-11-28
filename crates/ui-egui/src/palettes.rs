@@ -785,6 +785,34 @@ fn shown_part(s: &str) -> String {
 }
 
 /// Properties palette: the selection's common properties, or the current defaults when nothing is selected; formats lengths per drawing units and dispatches setter commands.
+/// The points of an object whose latitude and longitude Properties shows (first vertex for a
+/// polyline, the corner for an image).
+fn geo_points(k: &EntityKind) -> Vec<(&'static str, cadcraft_geom::Vec2)> {
+    match k {
+        EntityKind::Line(l) => vec![("Start", l.a.xy()), ("End", l.b.xy())],
+        EntityKind::Point(p) => vec![("Position", p.p.xy())],
+        EntityKind::Circle(c) => vec![("Center", c.center.xy())],
+        EntityKind::Arc(a) => vec![("Center", a.center.xy())],
+        EntityKind::LwPolyline(pl) => pl.vertices.first().map(|v| vec![("Vertex 1", v.p)]).unwrap_or_default(),
+        EntityKind::Text(t) => vec![("Position", t.insert.xy())],
+        EntityKind::MText(t) => vec![("Position", t.insert.xy())],
+        EntityKind::Insert(i) => vec![("Position", i.insert.xy())],
+        EntityKind::Image(i) => vec![("Corner", i.insert.xy())],
+        _ => Vec::new(),
+    }
+}
+
+/// Coordinate system and cursor position rows when nothing is selected in a geolocated drawing.
+fn geo_rows(app: &CadApp, ui: &mut egui::Ui) {
+    let Ok(d) = app.session.doc() else { return };
+    let Some(z) = cadcraft_engine::cmd::geo::zone_of(d) else { return };
+    prop_row(ui, "Coordinates", |ui| read_only(ui, &z.label()));
+    if let Some((lat, lon)) = app.canvas.cursor.and_then(|c| cadcraft_engine::cmd::geo::lat_lon_text(d, c.x, c.y)) {
+        prop_row(ui, "Cursor latitude", |ui| read_only(ui, &lat));
+        prop_row(ui, "Cursor longitude", |ui| read_only(ui, &lon));
+    }
+}
+
 pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     properties_header(app, ui);
@@ -941,6 +969,7 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
             None => "Not available",
         };
         prop_row(ui, "Plot table type", |ui| read_only(ui, kind));
+        geo_rows(app, ui);
         if let Some((c, p)) = action {
             let _ = app.run(c, p);
         }
@@ -1257,6 +1286,17 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
                 }
             }
             _ => {}
+        }
+        // Texas State Plane drawings: where the object's key points are on the earth.
+        let points = geo_points(&e.kind);
+        if !points.is_empty() && cadcraft_engine::cmd::geo::zone_of(d).is_some() {
+            group(ui, "Geographic");
+            for (what, p) in points {
+                if let Some((lat, lon)) = cadcraft_engine::cmd::geo::lat_lon_text(d, p.x, p.y) {
+                    prop_row(ui, &format!("{what} latitude"), |ui| read_only(ui, &lat));
+                    prop_row(ui, &format!("{what} longitude"), |ui| read_only(ui, &lon));
+                }
+            }
         }
     } else if let Some(dims) = sel
         .iter()

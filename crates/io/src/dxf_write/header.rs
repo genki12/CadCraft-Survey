@@ -3,6 +3,8 @@ use super::{DimVal, Drawing, HVal, K, Version, W, dxf_ext};
 /// Header variables we write, with their group codes (DXF Reference, HEADER section).
 /// `P2`/`P3` = 2D/3D point.
 const HEADER_VARS: &[(&str, i32)] = &[
+    // CADCraft: the drawing's Texas State Plane zone ("EPSG:2278"), see engine cmd/geo.rs.
+    ("CADCRAFT_GEOCS", 1),
     ("INSBASE", -3),
     ("LIMMIN", -2),
     ("LIMMAX", -2),

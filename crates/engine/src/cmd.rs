@@ -14,6 +14,7 @@ mod draworder;
 mod edit;
 mod exchange;
 pub mod file;
+pub mod geo;
 mod gripcmds;
 mod griphot;
 pub(crate) mod groups;
@@ -177,6 +178,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
     SPECS.get_or_init(|| {
         let mut v = Vec::new();
         v.extend(file::specs());
+        v.extend(geo::specs());
         v.extend(file::alias_specs());
         v.extend(audit::specs());
         v.extend(edit::specs());

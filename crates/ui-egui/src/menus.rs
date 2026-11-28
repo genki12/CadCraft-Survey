@@ -128,6 +128,8 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     #[cfg(not(target_arch = "wasm32"))]
     ("ui.updates.check", "Check for Updates…", &["Help", "Check for Updates…"], None),
     ("ui.dialog.about", "About CADCraft", &["Help", "About CADCraft"], None),
+    ("ui.dialog.geo", "Texas State Plane...", &["Insert", "Texas State Plane..."], None),
+    ("ui.geomap", "Aerial Map (current view)", &["Insert", "Aerial Map (current view)"], None),
     ("ui.dialog.commands", "Command Reference", &["Help", "CADCraft Help"], Some("F1")),
     ("ui.toggle.history", "Command History", &["Window", "Command History"], Some("F2")),
     ("ui.cmdline.lines", "Command Line History Lines", &[], None),
@@ -538,6 +540,18 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             crate::updates_ui::check_now(app);
             Ok(Value::Null)
         }
+        // Typed or chosen from a menu (no parameters), the State Plane command opens its window;
+        // JSON calls run the engine command.
+        "ui.dialog.geo" => {
+            app.ui.dialog = Some("geo".into());
+            Ok(Value::Null)
+        }
+        "geographiclocation" | "geo" | "txspc" if params.is_null() => {
+            app.ui.dialog = Some("geo".into());
+            Ok(Value::Null)
+        }
+        "ui.geomap" => Ok(crate::geodlg::start_fetch(app)),
+        "geomap" if params.is_null() => Ok(crate::geodlg::start_fetch(app)),
         "ui.dialog.close" => {
             app.ui.dialog = None;
             Ok(Value::Null)

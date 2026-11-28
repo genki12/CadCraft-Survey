@@ -14,6 +14,7 @@ mod intersect;
 mod mat;
 mod nurbs;
 pub mod region;
+pub mod spcs;
 mod spline;
 mod spline_fit;
 mod vec;

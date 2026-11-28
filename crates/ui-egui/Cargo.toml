@@ -31,6 +31,15 @@ web-time = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 craft-update = { workspace = true }
+# Aerial images (geodlg.rs): the HTTPS client craft-update already brings in.
+ureq = "3"
+
+# Aerial images in the browser (geodlg.rs): fetch().
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Response"] }
 
 [dev-dependencies]
 # Tests build the dock area as the desktop app does (headless contexts keep floats in-window).
