@@ -62,6 +62,12 @@ pub fn specs() -> Vec<CommandSpec> {
             "{scale: N (1\" = N'; adds 1:N to the scale list if missing)} → {name}: sets the annotation scale (CANNOSCALE) that survey points are drawn at, \
              and makes every survey point support it",
         ),
+        CommandSpec::new("pointlist", "List Survey Points", run_pointlist)
+            .params("{} → {points: [{handle, number, northing, easting, elevation, description, layer, block, lat?, lon?}], blocks: [names], markers: [[block, label]]}")
+            .noundo(),
+        CommandSpec::new("pointedit", "Edit Survey Points", run_pointedit).params(
+            "{handles: [hex], block?: block name (the marker), layer?, number?, elevation?: number or \"\", description?} → {changed}",
+        ),
         CommandSpec::new("pointexport", "Export Survey Points", run_pointexport).params(
             "{format?: \"pnezd\"|\"pllezd\" (default pnezd), handles?: [hex] (default all survey points and POINTs), header?: bool (default true), \
              path?: file to write (desktop; the web downloads it), name?: download name} → {text, count, name}",
@@ -301,7 +307,36 @@ fn prepare(s: &mut Session, height: f64) -> Result<()> {
         }
         d.blocks.insert(BLOCK.into(), Arc::new(b));
     }
+    make_markers(s.doc_mut()?);
     Ok(())
+}
+
+/// The circle, square and triangle marker blocks (annotative, the X's size on paper), each
+/// with the node POINT at its base.
+fn make_markers(d: &mut cadcraft_doc::Drawing) {
+    let r = MARK * 1.2;
+    let line = |a: (f64, f64), b: (f64, f64)| EntityKind::Line(cadcraft_doc::Line { a: Vec3::new(a.0, a.1, 0.0), b: Vec3::new(b.0, b.1, 0.0) });
+    let shapes: [(&str, Vec<EntityKind>); 3] = [
+        ("SURVEY_PT_CIRCLE", vec![EntityKind::Circle(cadcraft_doc::Circle { center: Vec3::ZERO, radius: r })]),
+        ("SURVEY_PT_SQUARE", vec![line((-r, -r), (r, -r)), line((r, -r), (r, r)), line((r, r), (-r, r)), line((-r, r), (-r, -r))]),
+        ("SURVEY_PT_TRIANGLE", {
+            let (a, b, c) = ((0.0, r * 1.15), (-r, -r * 0.6), (r, -r * 0.6));
+            vec![line(a, b), line(b, c), line(c, a)]
+        }),
+    ];
+    for (name, parts) in shapes {
+        if d.block(name).is_some() {
+            continue;
+        }
+        let mut b = Block::new(name);
+        b.annotative = true;
+        b.description = "Survey point marker (annotative)".into();
+        for kind in std::iter::once(EntityKind::Point(Point { p: Vec3::ZERO, angle: 0.0 })).chain(parts) {
+            let handle = d.new_handle();
+            b.entities.push(Entity { handle, common: Common::default(), kind });
+        }
+        d.blocks.insert(name.into(), Arc::new(b));
+    }
 }
 
 /// One survey point to place.
@@ -362,30 +397,54 @@ fn all_scales(d: &cadcraft_doc::Drawing) -> Vec<cadcraft_doc::AnnoScale> {
 /// A survey point as read back from the drawing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SurveyPoint {
+    pub handle: cadcraft_doc::Handle,
     pub number: String,
     pub at: Vec3,
     pub elevation: Option<f64>,
     pub description: String,
+    pub layer: String,
+    /// The block the point is drawn with (empty for a plain POINT).
+    pub block: String,
 }
+
+/// Whether `i` is a survey point: a reference with a point-number attribute (whatever block it
+/// is drawn with now), or one of the survey point blocks.
+fn is_survey_insert(i: &Insert) -> bool {
+    i.attribs.iter().any(|a| a.tag.eq_ignore_ascii_case(TAG_NUMBER)) || i.block.eq_ignore_ascii_case(BLOCK) || i.block.eq_ignore_ascii_case(OLD_BLOCK)
+}
+
+/// The marker blocks made with the survey point block (annotative, sized in plotted inches),
+/// shown first in the block choice.
+pub const MARKERS: [(&str, &str); 4] =
+    [(BLOCK, "X"), ("SURVEY_PT_CIRCLE", "Circle"), ("SURVEY_PT_SQUARE", "Square"), ("SURVEY_PT_TRIANGLE", "Triangle")];
 
 /// The survey point an entity is: a SVYPT reference (its attributes), or a plain POINT (no
 /// number; its Z as the elevation when not 0).
 fn survey_point(e: &Entity) -> Option<SurveyPoint> {
     match &e.kind {
-        EntityKind::Insert(i) if i.block.eq_ignore_ascii_case(BLOCK) || i.block.eq_ignore_ascii_case(OLD_BLOCK) => {
+        EntityKind::Insert(i) if is_survey_insert(i) => {
             let get =
                 |tag: &str| i.attribs.iter().find(|a| a.tag.eq_ignore_ascii_case(tag)).map(|a| a.text.value.trim().to_string()).unwrap_or_default();
             let elev = get(TAG_ELEV);
             Some(SurveyPoint {
+                handle: e.handle,
+                layer: e.common.layer.clone(),
+                block: i.block.clone(),
                 number: get(TAG_NUMBER),
                 at: i.insert,
                 elevation: elev.parse::<f64>().ok().filter(|v| v.is_finite()).or((i.insert.z != 0.0).then_some(i.insert.z)),
                 description: get(TAG_DESC),
             })
         }
-        EntityKind::Point(p) => {
-            Some(SurveyPoint { number: String::new(), at: p.p, elevation: (p.p.z != 0.0).then_some(p.p.z), description: String::new() })
-        }
+        EntityKind::Point(p) => Some(SurveyPoint {
+            handle: e.handle,
+            layer: e.common.layer.clone(),
+            block: String::new(),
+            number: String::new(),
+            at: p.p,
+            elevation: (p.p.z != 0.0).then_some(p.p.z),
+            description: String::new(),
+        }),
         _ => None,
     }
 }
@@ -687,7 +746,7 @@ fn run_pointscale(s: &mut Session, p: &Value) -> Result<Value> {
     let hs: Vec<cadcraft_doc::Handle> = d
         .model
         .iter()
-        .filter(|e| matches!(&e.kind, EntityKind::Insert(i) if i.block.eq_ignore_ascii_case(BLOCK)))
+        .filter(|e| matches!(&e.kind, EntityKind::Insert(i) if is_survey_insert(i)))
         .filter(|e| !e.common.anno_scales.iter().any(|x| x.name == sc.name))
         .map(|e| e.handle)
         .collect();
@@ -696,6 +755,112 @@ fn run_pointscale(s: &mut Session, p: &Value) -> Result<Value> {
         d.modify_entity(h, |e| e.common.anno_scales.push(add))?;
     }
     Ok(json!({ "name": sc.name }))
+}
+
+/// Blocks a point can be drawn with: the markers first, then the drawing's other named blocks
+/// (no anonymous, layout or xref-dependent ones).
+pub fn point_blocks(d: &cadcraft_doc::Drawing) -> Vec<String> {
+    let mut out: Vec<String> = MARKERS.iter().map(|(n, _)| n.to_string()).filter(|n| d.block(n).is_some()).collect();
+    for name in d.blocks.keys() {
+        if name.starts_with('*') || name.contains('|') || out.iter().any(|o| o.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        out.push(name.clone());
+    }
+    out
+}
+
+fn run_pointlist(s: &mut Session, _p: &Value) -> Result<Value> {
+    let d = s.doc()?;
+    let zone = zone_of(d);
+    let pts: Vec<Value> = survey_points(d, None)
+        .iter()
+        .map(|p| {
+            let mut v = json!({
+                "handle": p.handle.hex(), "number": p.number, "northing": p.at.y, "easting": p.at.x, "elevation": p.elevation,
+                "description": p.description, "layer": p.layer, "block": p.block,
+            });
+            if let Some((lat, lon)) = zone.and_then(|z| z.inverse(p.at.x, p.at.y)) {
+                v["lat"] = json!(lat);
+                v["lon"] = json!(lon);
+            }
+            v
+        })
+        .collect();
+    Ok(json!({ "points": pts, "blocks": point_blocks(d), "markers": MARKERS }))
+}
+
+const EDIT: &str = "pointedit";
+
+fn run_pointedit(s: &mut Session, p: &Value) -> Result<Value> {
+    let hs: Vec<cadcraft_doc::Handle> = p
+        .get("handles")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter().filter_map(|v| v.as_str().and_then(cadcraft_doc::Handle::parse_hex).or_else(|| v.as_u64().map(cadcraft_doc::Handle))).collect()
+        })
+        .unwrap_or_default();
+    if hs.is_empty() {
+        return Err(bad(EDIT, "`handles` (the points) is required"));
+    }
+    let block = str_param(p, "block").map(str::trim).filter(|b| !b.is_empty()).map(str::to_string);
+    let layer = str_param(p, "layer").map(str::trim).filter(|l| !l.is_empty()).map(str::to_string);
+    let number = str_param(p, "number").map(|n| n.trim().to_string());
+    let description = str_param(p, "description").map(|n| n.trim().to_string());
+    let elevation: Option<String> = match p.get("elevation") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(match v.as_f64() {
+            Some(z) if z.is_finite() => elev_text(z),
+            _ => match v.as_str().map(str::trim) {
+                Some("") => String::new(),
+                Some(t) => {
+                    elev_text(t.parse::<f64>().ok().filter(|z| z.is_finite()).ok_or_else(|| bad(EDIT, format!("\"{t}\" is not an elevation")))?)
+                }
+                None => return Err(bad(EDIT, "`elevation` must be a number or \"\"")),
+            },
+        }),
+    };
+    let d = s.doc_mut()?;
+    if let Some(b) = &block
+        && d.block(b).is_none()
+    {
+        return Err(bad(EDIT, format!("there is no block {b}")));
+    }
+    if let Some(l) = &layer
+        && d.layer(l).is_none()
+    {
+        d.layers.push(Layer::new(l));
+    }
+    let mut changed = 0;
+    for h in hs {
+        let is_point = d.entity(h).is_some_and(|e| matches!(&e.kind, EntityKind::Insert(i) if is_survey_insert(i)));
+        if !is_point {
+            continue;
+        }
+        d.modify_entity(h, |e| {
+            if let Some(l) = &layer {
+                e.common.layer = l.clone();
+            }
+            if let EntityKind::Insert(i) = &mut e.kind {
+                if let Some(b) = &block {
+                    i.block = b.clone();
+                }
+                for a in &mut i.attribs {
+                    let new = match a.tag.to_ascii_uppercase().as_str() {
+                        TAG_NUMBER => number.clone(),
+                        TAG_ELEV => elevation.clone(),
+                        TAG_DESC => description.clone(),
+                        _ => None,
+                    };
+                    if let Some(v) = new {
+                        a.text.value = v;
+                    }
+                }
+            }
+        })?;
+        changed += 1;
+    }
+    Ok(json!({ "changed": changed }))
 }
 
 const EXPORT: &str = "pointexport";

@@ -41,6 +41,7 @@ const TOOLBAR: &[&[(Icon, &str, &str, Option<&str>)]] = &[
         (Icon::Globe, "ui.dialog.geo", "Texas State Plane Coordinates", None),
         (Icon::Aerial, "ui.geolive", "Live Aerial Background (on/off)", None),
         (Icon::PointImport, "ui.dialog.points", "Survey Points (import, add, export)", None),
+        (Icon::PointList, "ui.dialog.pointlist", "Point List", None),
     ],
     &[(Icon::Help, "ui.dialog.about", "Help", None)],
 ];

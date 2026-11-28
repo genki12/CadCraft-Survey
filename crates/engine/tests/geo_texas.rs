@@ -190,3 +190,27 @@ fn survey_points_resize_with_the_annotation_scale_about_their_node() {
     };
     assert!((w60 / ws - 60.0).abs() < 0.8, "{w60}");
 }
+
+#[test]
+fn pointlist_and_pointedit_change_block_layer_and_values() {
+    hooks();
+    let mut s = Session::new();
+    s.execute("geographiclocation", &json!({ "epsg": 2278 })).unwrap();
+    s.execute("pointimport", &json!({ "text": "1,13841753.5047,3120040.1766,45.2,IRF\n2,13841800,3120100,44,TBM\n" })).unwrap();
+    let l = s.execute("pointlist", &json!({})).unwrap();
+    let pts = l["points"].as_array().unwrap();
+    assert_eq!(pts.len(), 2);
+    assert!((pts[0]["lat"].as_f64().unwrap() - 29.76).abs() < 1e-7);
+    let blocks: Vec<&str> = l["blocks"].as_array().unwrap().iter().filter_map(|b| b.as_str()).collect();
+    assert_eq!(&blocks[..4], ["SURVEY_PT", "SURVEY_PT_CIRCLE", "SURVEY_PT_SQUARE", "SURVEY_PT_TRIANGLE"]);
+    let h = pts[1]["handle"].as_str().unwrap().to_string();
+    s.execute("pointedit", &json!({ "handles": [h], "block": "SURVEY_PT_CIRCLE", "layer": "CONTROL", "description": "TBM NAIL", "elevation": "" }))
+        .unwrap();
+    let p = survey(&s).pop().unwrap();
+    assert_eq!((p.block.as_str(), p.layer.as_str(), p.description.as_str(), p.elevation), ("SURVEY_PT_CIRCLE", "CONTROL", "TBM NAIL", None));
+    assert_eq!(survey(&s).len(), 2, "still a survey point with another block");
+    // One undo puts it back.
+    s.execute("u", &json!({})).unwrap();
+    assert_eq!(survey(&s).pop().unwrap().block, "SURVEY_PT");
+    assert!(s.execute("pointedit", &json!({ "handles": [h], "block": "NOPE" })).is_err());
+}

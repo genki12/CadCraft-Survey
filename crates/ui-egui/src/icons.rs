@@ -149,6 +149,8 @@ pub enum Icon {
     Aerial,
     /// Import survey points (an X point with a number tag and a down arrow).
     PointImport,
+    /// The point list (a table with an X in its first column).
+    PointList,
     Distance,
     Area,
     List,
@@ -441,6 +443,14 @@ fn paint_draw_tools(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32, dim: bool
             pen.la(3.0, 12.0, 21.0, 12.0);
             pen.l(5.0, 7.5, 19.0, 7.5);
             pen.l(5.0, 16.5, 19.0, 16.5);
+        }
+        PointList => {
+            pen.rect(3.0, 4.0, 18.0, 16.0, b);
+            pen.l(3.0, 9.0, 21.0, 9.0);
+            pen.l(3.0, 14.5, 21.0, 14.5);
+            pen.l(9.0, 4.0, 9.0, 20.0);
+            pen.la(4.5, 10.5, 7.5, 13.0);
+            pen.la(4.5, 13.0, 7.5, 10.5);
         }
         PointImport => {
             pen.l(4.0, 16.0, 10.0, 22.0);

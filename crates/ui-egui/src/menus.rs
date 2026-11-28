@@ -132,6 +132,7 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.dialog.points", "Import Points...", &["Insert", "Import Points..."], None),
     ("ui.points.add", "Add Points...", &["Insert", "Add Points..."], None),
     ("ui.points.export", "Export Points...", &["Insert", "Export Points..."], None),
+    ("ui.dialog.pointlist", "Point List...", &["Insert", "Point List..."], None),
     ("ui.geolive", "Live Aerial Background", &["Insert", "Live Aerial Background"], None),
     ("ui.geomap", "Place Aerial Image (current view)", &["Insert", "Place Aerial Image (current view)"], None),
     ("ui.dialog.commands", "Command Reference", &["Help", "CADCraft Help"], Some("F1")),
@@ -563,6 +564,14 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
                 _ => 0,
             };
             app.ui.dialog = Some("points".into());
+            Ok(Value::Null)
+        }
+        "ui.dialog.pointlist" => {
+            app.ui.dialog = Some("pointlist".into());
+            Ok(Value::Null)
+        }
+        "pointlist" if params.is_null() => {
+            app.ui.dialog = Some("pointlist".into());
             Ok(Value::Null)
         }
         "pointexport" if params.is_null() => {
