@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/survey-aerial.png" alt="CadCraft Survey: 25 survey points with number, elevation and description labels and a red boundary, drawn over a live USGS NAIP aerial photo in Texas South Central State Plane coordinates" width="100%">
-  <br><sub>Sample points over the live aerial background (USGS NAIP, public domain), Texas South Central zone, drawing scale 1" = 50'.</sub>
+  <img src="docs/images/survey-aerial.png" alt="CadCraft Survey: 25 survey points with number, elevation and description labels and a red boundary, drawn over the live Esri World Imagery aerial background in Texas South Central State Plane coordinates" width="100%">
+  <br><sub>Sample points over the live aerial background, Texas South Central zone, drawing scale 1" = 40'. Imagery: Esri, Vantor, Earthstar Geographics, and the GIS User Community.</sub>
 </p>
 
 ## What it is for
