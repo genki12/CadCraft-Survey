@@ -246,6 +246,9 @@ pub struct Services {
     pub no_file_system: bool,
     /// Pick a `.pgp` alias file, starting in the folder given (the last import's).
     pub pick_pgp: Option<Box<dyn Fn(Option<&str>) -> Option<String>>>,
+    /// Print a PDF (file name, bytes) on the computer's printers through the system print
+    /// dialog: the Plot dialog's "System Printer" device. `None`: that device saves the PDF.
+    pub print: Option<Box<dyn Fn(&str, &[u8]) -> Result<(), String>>>,
 }
 
 /// The file dialog to show: Open, Save with the suggested file name, APPLOAD's `.lsp` picker or

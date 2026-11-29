@@ -39,6 +39,58 @@ pub fn download(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Id of the hidden frame the last print used.
+const PRINT_FRAME_ID: &str = "cadcraft-print-frame";
+
+/// Print a PDF through the browser's print dialog (which lists the computer's printers): load
+/// it into a hidden same-origin frame and call the frame's `print()` once it has loaded. The
+/// frame of the previous print is removed first (removing it right away could cancel the
+/// dialog). A browser set to download PDFs rather than show them downloads it instead.
+pub fn print_pdf(bytes: &[u8]) -> Result<(), String> {
+    let window = web_sys::window().ok_or("no browser window")?;
+    let document = window.document().ok_or("no browser document")?;
+    let body = document.body().ok_or("the page has no body")?;
+    if let Some(old) = document.get_element_by_id(PRINT_FRAME_ID) {
+        if let Some(src) = old.get_attribute("src") {
+            let _ = web_sys::Url::revoke_object_url(&src);
+        }
+        old.remove();
+    }
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+    let options = web_sys::BlobPropertyBag::new();
+    options.set_type("application/pdf");
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options).map_err(js_error)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(js_error)?;
+    let frame = document
+        .create_element("iframe")
+        .map_err(js_error)?
+        .dyn_into::<web_sys::HtmlIFrameElement>()
+        .map_err(|_| "could not create a print frame".to_string())?;
+    frame.set_id(PRINT_FRAME_ID);
+    // Off screen but laid out: some browsers do not load or print a `display:none` frame.
+    frame
+        .set_attribute("style", "position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none")
+        .map_err(js_error)?;
+    let target = frame.clone();
+    let onload = wasm_bindgen::closure::Closure::once_into_js(move || {
+        // The PDF viewer inside the frame needs a moment after `load` before it can print.
+        let Some(w) = web_sys::window() else { return };
+        let go = wasm_bindgen::closure::Closure::once_into_js(move || {
+            if let Some(cw) = target.content_window() {
+                let _ = cw.focus();
+                if cw.print().is_err() {
+                    log::warn!("the browser refused to print the plot");
+                }
+            }
+        });
+        let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(go.unchecked_ref(), 300);
+    });
+    frame.set_onload(Some(onload.unchecked_ref()));
+    frame.set_src(&url);
+    body.append_child(&frame).map_err(js_error)?;
+    Ok(())
+}
+
 fn click_link(document: &web_sys::Document, body: &web_sys::HtmlElement, url: &str, name: &str) -> Result<(), String> {
     let link = document
         .create_element("a")

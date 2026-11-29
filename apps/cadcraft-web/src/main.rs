@@ -109,7 +109,13 @@ mod web {
     /// no file system either, so a dropped file is opened from its contents and APPLOAD says to
     /// drop a `.lsp` file rather than asking for a name it cannot read.
     fn services() -> Services {
-        Services { pick_save: Some(Box::new(|name: &str| Some(name.to_string()))), no_file_system: true, ..Services::default() }
+        Services {
+            pick_save: Some(Box::new(|name: &str| Some(name.to_string()))),
+            no_file_system: true,
+            // Plot to "System Printer": the browser's print dialog, which lists the computer's printers.
+            print: Some(Box::new(|_name: &str, bytes: &[u8]| crate::download::print_pdf(bytes))),
+            ..Services::default()
+        }
     }
 
     pub fn start() {

@@ -1044,7 +1044,9 @@ fn plot(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
     if ok {
         let params = plot_params(&st, None);
         let target = st.target.clone();
-        if app.services.pick_save.is_some() {
+        if st.page.device.eq_ignore_ascii_case(cadcraft_engine::cmd::plotters::SYSTEM_PRINTER) && app.services.print.is_some() {
+            print_plot(app, params, &target);
+        } else if app.services.pick_save.is_some() {
             let title = app.session.state().map(|s| s.title.clone()).unwrap_or_default();
             let stem = std::path::Path::new(&title).file_stem().map(|s| s.to_string_lossy().to_string()).filter(|s| !s.is_empty());
             let suggested = format!("{}-{}.{ext}", stem.unwrap_or_else(|| "Drawing".into()), st.target);
@@ -1079,6 +1081,34 @@ fn run_plot(app: &mut CadApp, params: Value, target: &str) {
         }
         // `run` already echoed the error; keep the dialog open to fix the settings.
         Err(_) => app.ui.dialog = Some("plot".into()),
+    }
+}
+
+/// Plot to a PDF and hand it to the system print dialog ([`crate::Services::print`]): the
+/// Plot dialog closes, and opens again when the plot or the print fails.
+fn print_plot(app: &mut CadApp, params: Value, target: &str) {
+    if app.ui.dialog.as_deref() == Some("plot") {
+        app.ui.dialog = None;
+    }
+    let Ok(r) = app.run("plot", params) else {
+        app.ui.dialog = Some("plot".into());
+        return;
+    };
+    let bytes = r.get("data").and_then(Value::as_str).and_then(cadcraft_engine::cmd::file::base64_decode);
+    let title = app.session.state().map(|s| s.title.clone()).unwrap_or_default();
+    let stem = std::path::Path::new(&title).file_stem().map(|s| s.to_string_lossy().to_string()).filter(|s| !s.is_empty());
+    let name = format!("{}-{target}.pdf", stem.unwrap_or_else(|| "Drawing".into()));
+    let res = match (bytes, app.services.print.as_ref()) {
+        (Some(b), Some(print)) => print(&name, &b),
+        (None, _) => Err("the plot returned no PDF".into()),
+        (_, None) => Err("there is no printing here".into()),
+    };
+    match res {
+        Ok(()) => app.session.echo(format!("Sent {target} to the print dialog")),
+        Err(e) => {
+            app.session.echo(format!("Print: {e}"));
+            app.ui.dialog = Some("plot".into());
+        }
     }
 }
 

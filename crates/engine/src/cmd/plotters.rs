@@ -125,11 +125,16 @@ fn store() -> PlotterStore {
 const MAX_DEVICES: usize = 1000;
 
 /// The built-in devices: name, output, description.
-const BUILTIN: [(&str, PlotOutput, &str); 3] = [
+const BUILTIN: [(&str, PlotOutput, &str); 4] = [
     ("CADCraft PDF", PlotOutput::Pdf, "Vector PDF"),
     ("CADCraft PNG", PlotOutput::Png, "Raster PNG image"),
     ("CADCraft SVG", PlotOutput::Svg, "Vector SVG image"),
+    (SYSTEM_PRINTER, PlotOutput::Pdf, "Your computer's printers, through the system print dialog"),
 ];
+
+/// The built-in device that sends a plot (a PDF) to the computer's print dialog instead of a
+/// file; the host does the printing (the Plot dialog hands the PDF to `Services::print`).
+pub const SYSTEM_PRINTER: &str = "System Printer";
 
 /// A page setup's "no device" name.
 const NO_DEVICE: &str = "None";

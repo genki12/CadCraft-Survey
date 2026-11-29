@@ -171,7 +171,26 @@ fn services() -> Services {
         pick_pgp: Some(Box::new(|dir: Option<&str>| {
             file_dialog(&Pick::Pgp(dir.unwrap_or_default().into())).pick_file().map(|p| p.to_string_lossy().to_string())
         })),
+        print: Some(Box::new(print_pdf)),
     }
+}
+
+/// Plot to "System Printer": write the PDF to the temp folder and open it in the system's PDF
+/// viewer, whose Print dialog lists the computer's printers.
+fn print_pdf(name: &str, bytes: &[u8]) -> Result<(), String> {
+    let path = std::env::temp_dir().join(name);
+    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", ""]);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = std::process::Command::new("open");
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let mut cmd = std::process::Command::new("xdg-open");
+    cmd.arg(&path).spawn().map(drop).map_err(|e| format!("could not open {}: {e}", path.display()))
 }
 
 /// The file types `pick` offers: (label, extensions). Shared by the blocking dialogs and the
