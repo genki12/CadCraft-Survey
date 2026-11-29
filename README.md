@@ -39,14 +39,16 @@ hatches, text, layouts, plotting, DXF and DWG), so the drawing can be finished i
 
 | | |
 |---|---|
-| **Texas State Plane** | All 10 Texas zones, on NAD83 (EPSG 2275–2279) or NAD27 (EPSG 32037–32041), in US survey feet. The zone is saved in the DXF. Properties shows the cursor's and the selection's latitude and longitude, and you can jump to a typed lat/long. Projection results match PROJ to 0.01 ft. |
+| **Texas State Plane** | All 10 Texas zones, on NAD83 (EPSG 2275–2279) or NAD27 (EPSG 32037–32041), in US survey feet. The zone is saved in the DXF. Properties shows the cursor's and the selection's latitude and longitude, and Survey ▸ State Plane ▸ Coordinate Zone and Go To… jumps to a typed northing/easting (commas are fine) or lat/long. Projection results match PROJ to 0.01 ft. |
 | **Aerial imagery** | A live aerial background that follows the view, with no download step. You can choose Esri World Imagery (the newest) or USGS NAIP (public domain). You can also place an aerial image in the drawing so that it plots. |
 | **Import points** | Reads `Point, Northing, Easting, Elevation, Description` (PNEZD) or `Point, Latitude, Longitude, Elevation, Description` files. Fields can be separated by commas, tabs or spaces. Lat/long can be decimal degrees or degrees-minutes-seconds. Header lines are skipped and reported. |
 | **Add points** | Click on the drawing or type coordinates as northing/easting or lat/long, then enter the elevation and description. Points are numbered automatically. |
 | **Point blocks** | Each point is a block with number, elevation and description attributes on their own layers (PNTS, PNT-NO, PNT-ELEV, PNT-DESC). The markers are X, circle, square and triangle, or any block in the drawing. The blocks are annotative: change the drawing scale (1" = 20', 40', 100'…) and the markers and labels resize while staying on their point. |
 | **Point List** | A table of every point: number, northing, easting, elevation, description, layer, block, latitude and longitude. Sort any column, and filter with text, `>40`, `<=45.5` or ranges like `100..200`. Selecting rows selects the points in the drawing. Zoom to them, change their layer or block, or export them. |
-| **Line and curve labels** | Select lines, arcs or polylines and choose Label Lines and Arcs (Insert menu or toolbar). Lines and straight segments get the grid bearing above and the distance below. Arcs and curved segments get radius and length above, and delta, chord bearing and chord below. Labels are annotative like the points, and Update Line Labels moves and rewrites them after you edit the linework. |
+| **Line and curve labels** | Choose Survey ▸ Annotate ▸ Label Lines and Arcs (or the toolbar button), then click each line, arc or polyline segment; each one is labelled as you click it (type W to label a whole polyline). Lines and straight segments get the grid bearing above and the distance below. Arcs and curved segments get radius and length above, and delta, chord bearing and chord below. Labels are annotative like the points, and they follow their linework: move or stretch a line and its label updates; erase it and the label goes too. |
+| **Fonts and text formatting** | Liberation Sans, Serif and Mono are built in (spaced like Arial, Times New Roman and Courier New), so the browser version has real fonts, and drawings that name Arial, Times or Courier keep their spacing where those fonts are missing. Select any text, label or point and Properties offers Font, Bold, Italic and Underline (plus plotted text height for labels and points); with nothing selected, Text font sets the font for new text. |
 | **CSV export** | All points or only the selected ones, as PNEZD or point/lat/long/elevation/description. |
+| **Survey menu** | Every survey tool is in one menu: State Plane (zone, go to coordinates), Survey Data (import, export, list and create points, KMZ), Annotate (line labels; bold, italic, underline) and Aerial Image (live background, place an image). |
 | **KMZ for Google Earth** | Points, linework, or both, for everything or only the selection. Clicking a point shows its number, northing, easting and description. Lines, polylines, arcs, circles and splines keep their CAD colours, in one folder per layer. Layers that are turned off are left out. |
 
 <p align="center">
@@ -56,14 +58,16 @@ hatches, text, layouts, plotting, DXF and DWG), so the drawing can be finished i
 
 ## A typical job
 
-1. **Set the zone:** click the globe button (Insert ▸ Texas State Plane…) and pick your zone,
+1. **Set the zone:** click the globe button (Survey ▸ State Plane ▸ Coordinate Zone and Go To…) and pick your zone,
    e.g. *Texas South Central (NAD83) EPSG:2278*. The aerial background appears behind the drawing.
-2. **Import the field file:** click the points button (Insert ▸ Import Points…) ▸ Import tab, and choose your
+2. **Import the field file:** click the points button (Survey ▸ Survey Data ▸ Import Points…), and choose your
    PNEZD or lat/long CSV. Pick the drawing scale so the labels read well when plotted.
-3. **Check the points:** open the Point List (Insert ▸ Point List…), sort by description or filter (`TBM`, `>45`,
+3. **Check the points:** open the Point List (Survey ▸ Survey Data ▸ List Points…), sort by description or filter (`TBM`, `>45`,
    `100..150`), and zoom to anything that looks wrong. Change layers or markers there.
-4. **Draw:** linework, boundaries and labels, with the full CAD tool set.
-5. **Send it:** save as DXF, export the points to CSV, and export a KMZ (Insert ▸ Export KMZ…)
+4. **Draw and label:** draw linework and boundaries with the full CAD tool set, then label
+   bearings, distances and curves (Survey ▸ Annotate ▸ Label Lines and Arcs) and pick fonts, bold or
+   underline for notes in Properties.
+5. **Send it:** save as DXF, export the points to CSV, and export a KMZ (Survey ▸ Survey Data ▸ Export KMZ…)
    for anyone who just needs to see it in Google Earth.
 
 ## Getting started
@@ -134,6 +138,10 @@ Aerial imagery comes from [Esri World Imagery](https://www.arcgis.com/home/item.
 (Esri, Vantor, Earthstar Geographics and the GIS User Community; subject to Esri's terms) and
 [USGS NAIP](https://www.usgs.gov/centers/eros/science/usgs-eros-archive-aerial-photography-national-agriculture-imagery-program-naip)
 (public domain). It is fetched live and is not part of this repository.
+
+The built-in [Liberation fonts](https://github.com/liberationfonts/liberation-fonts) (Red Hat, Inc.;
+digitized data Google) are used under the SIL Open Font License 1.1, included as
+[crates/fonts/bundled/OFL.txt](crates/fonts/bundled/OFL.txt).
 
 ## License
 
