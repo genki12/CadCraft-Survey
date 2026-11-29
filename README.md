@@ -1,17 +1,45 @@
-<p align="center">
-  <a href="https://getartcraft.com/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/brand/artcraft-logo-white.svg">
-      <img alt="ArtCraft" src="docs/brand/artcraft-logo.svg" width="200">
-    </picture>
-  </a>
-</p>
 
 <p align="center">
   <img src="assets/app-icon/hicolor/256x256/apps/ai.storyteller.cadcraft.png" width="128" height="128" alt="CADCraft icon: a drafting set square and compass arc on a blue grid tile">
 </p>
 
-<h1 align="center">CADCraft</h1>
+<h1 align="center">CadCraft Survey</h1>
+
+<p align="center">
+  <b>A land-surveying fork of <a href="https://github.com/storytold/cadcraft">CADCraft</a>, based on CADCraft by the ArtCraft team.</b>
+</p>
+
+## Credit
+
+**CadCraft Survey is based on [CADCraft](https://github.com/storytold/cadcraft) by the ArtCraft team
+and the CADCraft contributors.** Nearly all of this program (the CAD engine, drawing tools, DXF/DWG
+support, user interface and the browser build) is their work, used under their MIT OR Apache-2.0
+license. Please star, use and support [the original project](https://github.com/storytold/cadcraft).
+
+This fork is independent: it is not made, sponsored or endorsed by the ArtCraft team, and it is not
+an ArtCraft product. Bug reports about the survey features belong here, not upstream.
+
+## What this fork adds
+
+Survey tools for Texas, on top of CADCraft 0.20.1:
+
+- **Texas State Plane coordinates**: all 10 zones, NAD83 (EPSG 2275–2279) and NAD27
+  (EPSG 32037–32041), US survey feet; the zone is saved in the DXF; cursor and selected-object
+  latitude/longitude in Properties.
+- **Aerial imagery**: a live aerial background (Esri World Imagery or USGS NAIP), and aerial images
+  placed in the drawing for plotting.
+- **Survey points**: import PNEZD or Point/Lat/Long/Elev/Desc files, add points by clicking or by
+  typing coordinates, export to CSV; annotative point blocks that resize with the drawing scale.
+- **Point List**: a sortable, filterable table (number, northing, easting, elevation, description,
+  layer, block, lat/long); zoom to, re-layer, change the block of, or export the selected points.
+- **KMZ export** for Google Earth: points (number, northing, easting, description), linework
+  in its colours by layer, or both; everything or only the selection.
+
+The rest of this README is upstream CADCraft's.
+
+---
+
+<h2 align="center">CADCraft</h2>
 
 <p align="center">
   <b>Computer-aided design and drafting; an open-source, modern 2D and 3D CAD application, built in pure Rust.</b>
@@ -430,11 +458,10 @@ original work, drawn or defined in code. The sample drawings are generated in co
 The ArtCraft name, wordmark and logos in [`docs/brand/`](docs/brand/) are trademarks of the
 ArtCraft Team and are not covered by this license. They may be used only unmodified, and only as
 part of this repository and CADCraft, under [`docs/brand/LICENSE-brand.txt`](docs/brand/LICENSE-brand.txt).
-Forks and modified versions must remove them.
+Forks and modified versions must remove them; this fork has removed them.
 
 <p align="center">
-  <a href="https://getartcraft.com/"><img alt="ArtCraft" src="docs/brand/artcraft-mark.svg" width="28"></a><br>
-  <sub>Made by the <a href="https://getartcraft.com/">ArtCraft</a> team and community.</sub>
+  <sub>CADCraft is made by the <a href="https://getartcraft.com/">ArtCraft</a> team and community. CadCraft Survey is an independent fork based on it.</sub>
 </p>
 
 Tool Sets, Layers, and Properties can be regrouped, split, floated within the app window, closed, and reopened. The drawing canvas stays visible and cannot be closed or turned into a tab. Drag a panel header to a target edge or another header. Its context menu offers Float panel, Move to group, and Close panel. Existing panel toggles reopen panels at their saved location; Reset Panel Layout restores the app layout. Floating panels remain inside the current app window.
