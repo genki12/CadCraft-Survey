@@ -1507,3 +1507,5 @@ menu	View	视图
 	Centre the view on this northing and easting (US survey feet in the zone)	将视图居中到此北坐标和东坐标（该区的美国测量英尺）
 	Centre the view on this latitude and longitude	将视图居中到此纬度和经度
 	Type the northing and easting in US survey feet, e.g. 13841700.00 and 3120000.00.	请以美国测量英尺输入北坐标和东坐标，例如 13841700.00 和 3120000.00。
+	Survey	测量
+	Export KMZ (Google Earth)...	导出 KMZ（谷歌地球）...

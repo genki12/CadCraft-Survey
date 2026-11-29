@@ -6,7 +6,11 @@ use serde_json::{Value, json};
 use crate::{CadApp, Pick};
 
 /// The top-level menus, in order.
-pub const MENUS: &[&str] = &["File", "Edit", "View", "Insert", "Format", "Tools", "Draw", "Dimension", "Modify", "Window", "Help"];
+pub const MENUS: &[&str] = &["File", "Edit", "View", "Insert", "Format", "Tools", "Draw", "Dimension", "Modify", "Survey", "Window", "Help"];
+
+/// Top-level menus this fork adds that the reference tree does not have (they keep their
+/// registration order).
+pub const FORK_MENUS: &[&str] = &["Survey"];
 
 /// The reference menu tree (feature names, four spaces per level): the order every menu lists
 /// its items in. The same file is `cargo xtask parity`'s oracle.
@@ -128,16 +132,16 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     #[cfg(not(target_arch = "wasm32"))]
     ("ui.updates.check", "Check for Updates…", &["Help", "Check for Updates…"], None),
     ("ui.dialog.about", "About CADCraft", &["Help", "About CADCraft"], None),
-    ("ui.dialog.geo", "Texas State Plane...", &["Insert", "Texas State Plane..."], None),
-    ("ui.dialog.points", "Import Points...", &["Insert", "Import Points..."], None),
-    ("ui.points.add", "Add Points...", &["Insert", "Add Points..."], None),
-    ("ui.points.export", "Export Points...", &["Insert", "Export Points..."], None),
-    ("ui.dialog.pointlist", "Point List...", &["Insert", "Point List..."], None),
-    ("ui.dialog.kmz", "Export KMZ...", &["Insert", "Export KMZ..."], None),
-    ("ui.linelabel", "Label Lines and Arcs", &["Insert", "Label Lines and Arcs"], None),
-    ("ui.linelabel.update", "Update Line Labels", &["Insert", "Update Line Labels"], None),
-    ("ui.geolive", "Live Aerial Background", &["Insert", "Live Aerial Background"], None),
-    ("ui.geomap", "Place Aerial Image (current view)", &["Insert", "Place Aerial Image (current view)"], None),
+    ("ui.dialog.geo", "Texas State Plane...", &["Survey", "Texas State Plane..."], None),
+    ("ui.geolive", "Live Aerial Background", &["Survey", "Live Aerial Background"], None),
+    ("ui.geomap", "Place Aerial Image (current view)", &["Survey", "Place Aerial Image (current view)"], None),
+    ("ui.dialog.points", "Import Points...", &["Survey", "Import Points..."], None),
+    ("ui.points.add", "Add Points...", &["Survey", "Add Points..."], None),
+    ("ui.dialog.pointlist", "Point List...", &["Survey", "Point List..."], None),
+    ("ui.points.export", "Export Points...", &["Survey", "Export Points..."], None),
+    ("ui.linelabel", "Label Lines and Arcs", &["Survey", "Label Lines and Arcs"], None),
+    ("ui.linelabel.update", "Update Line Labels", &["Survey", "Update Line Labels"], None),
+    ("ui.dialog.kmz", "Export KMZ (Google Earth)...", &["Survey", "Export KMZ (Google Earth)..."], None),
     ("ui.dialog.commands", "Command Reference", &["Help", "CADCraft Help"], Some("F1")),
     ("ui.toggle.history", "Command History", &["Window", "Command History"], Some("F2")),
     ("ui.cmdline.lines", "Command Line History Lines", &[], None),
@@ -1192,6 +1196,9 @@ mod reference_order_tests {
         let app = CadApp::new(Session::new(), Services::default());
         let mut failures = Vec::new();
         for (menu, entries) in tree(&app) {
+            if super::FORK_MENUS.contains(&menu.as_str()) {
+                continue;
+            }
             let r = reference().iter().find(|r| r.label == menu).unwrap_or_else(|| panic!("{menu} is not in the reference tree"));
             check(&menu, &entries, &r.children, &mut failures);
         }
@@ -1200,7 +1207,8 @@ mod reference_order_tests {
 
     #[test]
     fn reference_tree_is_nested_by_indentation() {
-        assert_eq!(reference().iter().map(|r| r.label).collect::<Vec<_>>(), super::MENUS);
+        let ours: Vec<&str> = super::MENUS.iter().copied().filter(|m| !super::FORK_MENUS.contains(m)).collect();
+        assert_eq!(reference().iter().map(|r| r.label).collect::<Vec<_>>(), ours);
         let draw = reference().iter().find(|r| r.label == "Draw").unwrap();
         let circle = draw.children.iter().find(|r| r.label == "Circle").unwrap();
         assert_eq!(circle.children.first().map(|r| r.label), Some("Center, Radius"));
