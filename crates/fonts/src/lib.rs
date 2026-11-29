@@ -30,6 +30,7 @@ use cadcraft_geom::{Bounds2, Vec2};
 pub use mtext::para::{DEFAULT_TAB, ListStyle, MTextColumnSpec, ParaAlign, ParaProps, Paragraphs, TabKind, list_contents};
 pub use mtext::{MTextColor, MTextLayout, MTextParams, MTextPiece, layout_mtext, layout_mtext_with, plain_mtext};
 
+pub mod bundled;
 mod craft_fonts;
 pub use craft_fonts::{CRAFT_FONTS, CraftFont};
 
@@ -988,10 +989,12 @@ mod justify_tests {
         let found = ["Arial", "Helvetica", "DejaVuSans", "Verdana", "LiberationSans-Regular"].into_iter().find_map(|n| ttf::find(n).map(|f| (n, f)));
         let Some((name, face)) = found else { return };
         let ratio = ttf::descent_ratio(&face).unwrap();
+        // "Arial" may be its built-in stand-in, Liberation Sans, whose descent differs a little.
+        let arial = name == "Arial" && face.family_name().as_deref() == Some("Arial");
         let font = TextFont::Outline(face);
         let (sh, start) = placed(&font, "gjpqy", Align::Left, VAlign::Bottom);
         assert!((start.y - ratio * H).abs() < 1e-9, "{name}: {start:?}");
-        if name == "Arial" {
+        if arial {
             assert!((ratio - 0.296).abs() < 0.01, "Arial's descent over cap height: {ratio}");
             // The descenders reach the alignment point's line: h/3 left them 0.1 above it.
             let (lo, _) = ink_y(&sh);

@@ -1509,3 +1509,17 @@ menu	View	视图
 	Type the northing and easting in US survey feet, e.g. 13841700.00 and 3120000.00.	请以美国测量英尺输入北坐标和东坐标，例如 13841700.00 和 3120000.00。
 	Survey	测量
 	Export KMZ (Google Earth)...	导出 KMZ（谷歌地球）...
+	Text font	文字字体
+	Text Font	文字字体
+	Bold, Italic, Underline	粗体、斜体、下划线
+	State Plane	州平面坐标
+	Survey Data	测量数据
+	Annotate	注释
+	Aerial Image	航拍影像
+	Coordinate Zone and Go To...	坐标分区和定位...
+	List Points...	列出点...
+	Create Points...	创建点...
+	Bold (selected text)	粗体（所选文字）
+	Italic (selected text)	斜体（所选文字）
+	Underline (selected text)	下划线（所选文字）
+	Live Aerial Background (on/off)	实时航拍底图（开/关）

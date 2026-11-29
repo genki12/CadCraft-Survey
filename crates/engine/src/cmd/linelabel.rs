@@ -53,6 +53,11 @@ pub fn specs() -> Vec<CommandSpec> {
              style?: text style name, height?: plotted text height in inches} → {changed, style}: the font and size of the labels' text; \
              new labels use them too",
         ),
+        CommandSpec::new("textfont", "Text Font", run_textfont).alias(&["font"]).params(
+            "{handles?: [hex] (text, mtext, attribute definitions, line labels, survey points; default the selection), font: font file or name} \
+             → {changed, style}: draws the text in that font (a text style for it is made or reused); with no handles and nothing selected it \
+             makes that style current, so new text uses the font",
+        ),
         CommandSpec::new("linelabel.update", "Update Line Labels", run_update)
             .params("{decimals?} → {updated, removed}: moves and rewrites every line label after its object changed; removes labels whose object is gone"),
     ]
@@ -495,12 +500,16 @@ fn refresh(d: &mut cadcraft_doc::Drawing, dec: Option<usize>, follow: impl Fn(Ha
         let _ = d.modify_entity(h, |e| {
             if let EntityKind::Insert(i) = &mut e.kind {
                 // Keep the layers, props and height the user gave the label's text.
-                let props: Vec<_> = i.attribs.iter().map(|a| (a.tag.clone(), a.props.clone(), a.text.height)).collect();
+                // Keep underlining (TEXTFORMAT) too.
+                let props: Vec<_> = i.attribs.iter().map(|a| (a.tag.clone(), a.props.clone(), a.text.height, super::textformat::text_underlined(&a.text.value))).collect();
                 let mut new = new;
                 for a in &mut new.attribs {
-                    if let Some((_, pr, ht)) = props.iter().find(|(t, _, _)| t.eq_ignore_ascii_case(&a.tag)) {
+                    if let Some((_, pr, ht, u)) = props.iter().find(|(t, ..)| t.eq_ignore_ascii_case(&a.tag)) {
                         a.props = pr.clone();
                         a.text.height = *ht;
+                        if *u && !a.invisible {
+                            a.text.value = format!("%%u{}", a.text.value);
+                        }
                     }
                 }
                 i.insert = new.insert;
@@ -540,6 +549,12 @@ pub fn follow_edits(after: &mut Arc<cadcraft_doc::Drawing>, before: &cadcraft_do
 /// The text style for `font`: an existing style using exactly that font, else a new one named
 /// `LABEL-<font>`.
 fn style_for_font(s: &mut Session, font: &str) -> Result<String> {
+    style_named_for_font(s, font, "LABEL")
+}
+
+/// The text style for `font`: an existing style using exactly that font, else a new one named
+/// `<prefix>-<font>`.
+pub(crate) fn style_named_for_font(s: &mut Session, font: &str, prefix: &str) -> Result<String> {
     let font = font.trim();
     if font.is_empty() || font.len() > 255 {
         return Err(bad("labelstyle", "`font` must be a font file or name"));
@@ -548,9 +563,50 @@ fn style_for_font(s: &mut Session, font: &str) -> Result<String> {
         return Ok(t.name.clone());
     }
     let stem = std::path::Path::new(font).file_stem().map_or_else(|| font.to_string(), |f| f.to_string_lossy().to_string());
-    let name: String = format!("LABEL-{stem}").chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).take(60).collect();
+    let name: String = format!("{prefix}-{stem}").chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).take(60).collect();
+    // STYLE makes the new style current; new text keeps the style the user chose.
+    let current = s.doc()?.header.str("TEXTSTYLE", "Standard");
     s.execute("style", &json!({ "name": name, "font": font }))?;
+    s.doc_mut()?.header.set_str("TEXTSTYLE", &current);
     Ok(name)
+}
+
+/// TEXTFONT: the font of text, mtext, attribute definitions and labels, or of new text.
+fn run_textfont(s: &mut Session, p: &Value) -> Result<Value> {
+    let font = p.get("font").and_then(Value::as_str).ok_or_else(|| bad("textfont", "`font` (a font file or name) is required"))?;
+    let handles: Vec<Handle> = match p.get("handles").and_then(Value::as_array) {
+        Some(a) => a.iter().filter_map(|v| v.as_str().and_then(Handle::parse_hex)).collect(),
+        None => s.selection(),
+    };
+    let style = style_named_for_font(s, font, "FONT")?;
+    if handles.is_empty() {
+        s.execute("style.current", &json!({ "name": style }))?;
+        return Ok(json!({ "changed": 0, "style": style, "current": true }));
+    }
+    let (labels, texts): (Vec<Handle>, Vec<Handle>) = {
+        let d = s.doc()?;
+        let kind = |h: &Handle| d.entity(*h).map(|e| &e.kind);
+        let labels = handles.iter().copied().filter(|h| matches!(kind(h), Some(EntityKind::Insert(i)) if is_labelled(i))).collect();
+        let texts = handles.iter().copied().filter(|h| matches!(kind(h), Some(EntityKind::Text(_) | EntityKind::MText(_) | EntityKind::AttDef(_)))).collect();
+        (labels, texts)
+    };
+    let mut changed = 0;
+    if !labels.is_empty() {
+        let hexes: Vec<String> = labels.iter().map(|h| h.hex()).collect();
+        let r = s.execute("labelstyle", &json!({ "handles": hexes, "style": style }))?;
+        changed += r["changed"].as_u64().unwrap_or(0);
+    }
+    let d = s.doc_mut()?;
+    for h in texts {
+        d.modify_entity(h, |e| match &mut e.kind {
+            EntityKind::Text(t) => t.style = style.clone(),
+            EntityKind::MText(t) => t.style = style.clone(),
+            EntityKind::AttDef(a) => a.text.style = style.clone(),
+            _ => {}
+        })?;
+        changed += 1;
+    }
+    Ok(json!({ "changed": changed, "style": style }))
 }
 
 /// Whether `i` carries labels LABELSTYLE changes: a line label or a survey point.

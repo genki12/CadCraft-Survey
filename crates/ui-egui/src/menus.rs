@@ -132,16 +132,19 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     #[cfg(not(target_arch = "wasm32"))]
     ("ui.updates.check", "Check for Updates…", &["Help", "Check for Updates…"], None),
     ("ui.dialog.about", "About CADCraft", &["Help", "About CADCraft"], None),
-    ("ui.dialog.geo", "Texas State Plane...", &["Survey", "Texas State Plane..."], None),
-    ("ui.geolive", "Live Aerial Background", &["Survey", "Live Aerial Background"], None),
-    ("ui.geomap", "Place Aerial Image (current view)", &["Survey", "Place Aerial Image (current view)"], None),
-    ("ui.dialog.points", "Import Points...", &["Survey", "Import Points..."], None),
-    ("ui.points.add", "Add Points...", &["Survey", "Add Points..."], None),
-    ("ui.dialog.pointlist", "Point List...", &["Survey", "Point List..."], None),
-    ("ui.points.export", "Export Points...", &["Survey", "Export Points..."], None),
-    ("ui.linelabel", "Label Lines and Arcs", &["Survey", "Label Lines and Arcs"], None),
-    ("ui.linelabel.update", "Update Line Labels", &["Survey", "Update Line Labels"], None),
-    ("ui.dialog.kmz", "Export KMZ (Google Earth)...", &["Survey", "Export KMZ (Google Earth)..."], None),
+    ("ui.dialog.geo", "Coordinate Zone and Go To...", &["Survey", "State Plane", "Coordinate Zone and Go To..."], None),
+    ("ui.dialog.points", "Import Points...", &["Survey", "Survey Data", "Import Points..."], None),
+    ("ui.points.export", "Export Points...", &["Survey", "Survey Data", "Export Points..."], None),
+    ("ui.dialog.pointlist", "List Points...", &["Survey", "Survey Data", "List Points..."], None),
+    ("ui.points.add", "Create Points...", &["Survey", "Survey Data", "Create Points..."], None),
+    ("ui.dialog.kmz", "Export KMZ (Google Earth)...", &["Survey", "Survey Data", "Export KMZ (Google Earth)..."], None),
+    ("ui.linelabel", "Label Lines and Arcs", &["Survey", "Annotate", "Label Lines and Arcs"], None),
+    ("ui.linelabel.update", "Update Line Labels", &["Survey", "Annotate", "Update Line Labels"], None),
+    ("ui.text.bold", "Bold (selected text)", &["Survey", "Annotate", "Bold (selected text)"], None),
+    ("ui.text.italic", "Italic (selected text)", &["Survey", "Annotate", "Italic (selected text)"], None),
+    ("ui.text.underline", "Underline (selected text)", &["Survey", "Annotate", "Underline (selected text)"], None),
+    ("ui.geolive", "Live Aerial Background (on/off)", &["Survey", "Aerial Image", "Live Aerial Background (on/off)"], None),
+    ("ui.geomap", "Place Aerial Image (current view)", &["Survey", "Aerial Image", "Place Aerial Image (current view)"], None),
     ("ui.dialog.commands", "Command Reference", &["Help", "CADCraft Help"], Some("F1")),
     ("ui.toggle.history", "Command History", &["Window", "Command History"], Some("F2")),
     ("ui.cmdline.lines", "Command Line History Lines", &[], None),
@@ -213,8 +216,33 @@ fn run_survey_command(app: &mut CadApp, id: &str, params: &Value) -> Option<Resu
         // Command first, then pick: each line, arc or polyline segment is labelled as it is picked.
         "ui.linelabel" => app.session.start("linelabel").map(|()| Value::Null).map_err(|e| e.to_string()),
         "ui.linelabel.update" => Ok(crate::geodlg::update_line_labels(app)),
+        "ui.text.bold" => toggle_text_format(app, "bold"),
+        "ui.text.italic" => toggle_text_format(app, "italic"),
+        "ui.text.underline" => toggle_text_format(app, "underline"),
         _ => return None,
     })
+}
+
+/// Survey ▸ Annotate ▸ Bold / Italic / Underline: turn `key` on for the selected text, or off
+/// when all of it has it already.
+fn toggle_text_format(app: &mut CadApp, key: &str) -> Result<Value, String> {
+    let sel = app.session.selection();
+    let states: Vec<[bool; 3]> = match app.session.doc() {
+        Ok(d) => sel.iter().filter_map(|h| cadcraft_engine::cmd::textformat::state(d, *h)).collect(),
+        Err(e) => return Err(e.to_string()),
+    };
+    if states.is_empty() {
+        app.session.echo("Select text, labels or points first, then choose Bold, Italic or Underline.");
+        return Ok(Value::Null);
+    }
+    let k = match key {
+        "bold" => 0,
+        "italic" => 1,
+        _ => 2,
+    };
+    let on = !states.iter().all(|s| s[k]);
+    let hexes: Vec<String> = sel.iter().map(|h| h.hex()).collect();
+    app.run("textformat", json!({ "handles": hexes, key: on }))
 }
 
 fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value, String>> {

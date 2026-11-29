@@ -470,3 +470,69 @@ fn line_labels_follow_their_lines_through_commands() {
     let lb = labels(&s).into_iter().find(|l| l.0.starts_with(&b)).unwrap();
     assert_eq!(lb.1, "150.000'");
 }
+
+#[test]
+fn textfont_sets_the_font_of_text_and_of_new_text_with_built_in_fonts() {
+    // The built-in Liberation fonts are listed and drawn, also where no system font exists (web).
+    let fonts = cadcraft_engine::fonts::ttf::installed();
+    assert!(fonts.iter().any(|f| f.name == "LiberationSans-Regular.ttf" && f.family.as_deref() == Some("Liberation Sans (Arial)")), "{fonts:?}");
+    assert!(cadcraft_engine::fonts::ttf::find("LiberationSerif-Regular.ttf").is_some_and(|f| f.has_glyph('°')));
+    assert!(cadcraft_engine::fonts::ttf::find("arial.ttf").is_some(), "Arial is drawn with its built-in twin when missing");
+    let mut s = Session::new();
+    let t = s.execute("text", &json!({ "at": [0, 0], "text": "N 45°00'00\" E", "height": 2 })).unwrap()["handle"].as_str().unwrap().to_string();
+    let m = s.execute("mtext", &json!({ "at": [0, 9], "text": "LOT 1", "height": 2 })).unwrap()["handle"].as_str().unwrap().to_string();
+    let r = s.execute("textfont", &json!({ "handles": [t, m], "font": "LiberationSans-Bold.ttf" })).unwrap();
+    assert_eq!((r["changed"].as_u64(), r["style"].as_str()), (Some(2), Some("FONT-LiberationSans-Bold")), "{r}");
+    let d = s.doc().unwrap();
+    assert_eq!(d.text_style("FONT-LiberationSans-Bold").map(|st| st.font.as_str()), Some("LiberationSans-Bold.ttf"));
+    let styles: Vec<String> = d
+        .model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EntityKind::Text(x) => Some(x.style.clone()),
+            EntityKind::MText(x) => Some(x.style.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(styles, ["FONT-LiberationSans-Bold", "FONT-LiberationSans-Bold"]);
+    // The same font again reuses the style; no handles makes it current for new text.
+    let r = s.execute("textfont", &json!({ "handles": [], "font": "LiberationSans-Bold.ttf" })).unwrap();
+    assert_eq!(r["current"], true);
+    assert_eq!(s.doc().unwrap().header.str("TEXTSTYLE", ""), "FONT-LiberationSans-Bold");
+    assert_eq!(s.doc().unwrap().text_styles.iter().filter(|st| st.name.starts_with("FONT-")).count(), 1);
+    let n = s.execute("text", &json!({ "at": [0, 20], "text": "NEW", "height": 2 })).unwrap()["handle"].as_str().unwrap().to_string();
+    let h = cadcraft_engine::doc::Handle::parse_hex(&n).unwrap();
+    assert!(matches!(&s.doc().unwrap().entity(h).unwrap().kind, EntityKind::Text(x) if x.style == "FONT-LiberationSans-Bold"));
+}
+
+#[test]
+fn textformat_makes_text_bold_italic_and_underlined() {
+    let mut s = Session::new();
+    let t = s.execute("text", &json!({ "at": [0, 0], "text": "LOT 1", "height": 2 })).unwrap()["handle"].as_str().unwrap().to_string();
+    let m = s.execute("mtext", &json!({ "at": [0, 9], "text": "BLOCK A", "height": 2 })).unwrap()["handle"].as_str().unwrap().to_string();
+    s.execute("textfont", &json!({ "handles": [t, m], "font": "LiberationSerif-Regular.ttf" })).unwrap();
+    s.execute("textformat", &json!({ "handles": [t, m], "bold": true, "underline": true })).unwrap();
+    let get = |s: &Session, h: &str| {
+        let d = s.doc().unwrap();
+        let e = d.entity(cadcraft_engine::doc::Handle::parse_hex(h).unwrap()).unwrap().clone();
+        match &e.kind {
+            EntityKind::Text(x) => (d.text_style(&x.style).unwrap().font.clone(), x.value.clone()),
+            EntityKind::MText(x) => (d.text_style(&x.style).unwrap().font.clone(), x.contents.clone()),
+            _ => unreachable!(),
+        }
+    };
+    assert_eq!(get(&s, &t), ("LiberationSerif-Bold.ttf".to_string(), "%%uLOT 1".to_string()));
+    assert_eq!(get(&s, &m), ("LiberationSerif-Bold.ttf".to_string(), "\\LBLOCK A\\l".to_string()));
+    // Liberation Serif has no bold italic built in: italic goes to Liberation Sans's face.
+    s.execute("textformat", &json!({ "handles": [t], "italic": true, "underline": false })).unwrap();
+    assert_eq!(get(&s, &t).1, "LOT 1");
+    let (b, i) = cadcraft_engine::fonts::bundled::font_style(&get(&s, &t).0);
+    assert!(b && i, "{:?}", get(&s, &t));
+    // Off again: back to the regular face.
+    s.execute("textformat", &json!({ "handles": [m], "bold": false })).unwrap();
+    assert_eq!(get(&s, &m).0, "LiberationSerif-Regular.ttf");
+    // The stroke font has no bold: bold text changes to Liberation Sans Bold.
+    let st = s.execute("text", &json!({ "at": [0, 20], "text": "N", "height": 2 })).unwrap()["handle"].as_str().unwrap().to_string();
+    s.execute("textformat", &json!({ "handles": [st], "bold": true })).unwrap();
+    assert_eq!(get(&s, &st).0, "LiberationSans-Bold.ttf");
+}

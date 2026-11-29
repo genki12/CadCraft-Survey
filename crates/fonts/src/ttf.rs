@@ -1,4 +1,4 @@
-//! TrueType/OpenType text: system fonts found at run time (never bundled), glyph outlines as
+//! TrueType/OpenType text: system fonts found at run time plus the built-in Liberation fonts (`bundled`), glyph outlines as
 //! closed polylines in CAD text units (text height = cap height).
 //!
 //! Fonts are found by file stem (`arial.ttf`, `msjh.ttc`) and, failing that, by family name
@@ -318,6 +318,10 @@ fn lock() -> MutexGuard<'static, Db> {
                 g.paths.insert(stem, Source::Static(f.bytes));
             }
         }
+        // CADCraft Survey's built-in fonts, unless the same file is installed.
+        for f in crate::bundled::BUNDLED {
+            g.paths.entry(f.stem()).or_insert(Source::Static(f.bytes));
+        }
     }
     g
 }
@@ -552,7 +556,7 @@ pub fn installed() -> Vec<FontFile> {
         .map(|(stem, src)| {
             let name = match src {
                 Source::File(p) => p.file_name().map_or_else(|| stem.clone(), |n| n.to_string_lossy().to_string()),
-                Source::Static(_) => stem.clone(),
+                Source::Static(_) => crate::bundled::by_stem(stem).map_or_else(|| stem.clone(), |f| f.file.to_string()),
             };
             (stem.clone(), name, g.user.contains(stem))
         })
@@ -561,7 +565,9 @@ pub fn installed() -> Vec<FontFile> {
     let mut named = 0usize;
     list.into_iter()
         .map(|(stem, name, user)| {
-            let family = if user && named < MAX_NAMED {
+            let family = if let Some(b) = crate::bundled::by_stem(&stem) {
+                Some(b.display.to_string())
+            } else if user && named < MAX_NAMED {
                 named += 1;
                 g.face_names(&stem).and_then(|n| n.family.clone())
             } else {
@@ -852,7 +858,9 @@ pub fn find(name: &str) -> Option<Face> {
     if let Some(r) = g.resolved.get(&k) {
         return r.clone();
     }
-    let r = g.lookup(&k);
+    // A common font this computer lacks (Arial, Times New Roman, Courier New) is drawn with its
+    // built-in metric twin.
+    let r = g.lookup(&k).or_else(|| crate::bundled::alias(&k).and_then(|a| g.lookup(a)));
     if g.resolved.len() >= MAX_CACHED_NAMES {
         g.resolved.clear();
     }

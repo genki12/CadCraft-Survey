@@ -605,82 +605,137 @@ fn pick_menu(ui: &mut egui::Ui, current: &str, items: impl IntoIterator<Item = S
     out
 }
 
-/// Run the label font/height change chosen in Properties.
-fn apply_label_set(app: &mut CadApp, p: Option<Value>) {
-    if let Some(p) = p
-        && let Err(e) = app.run("labelstyle", p)
+/// Run the font or label height change chosen in Properties (TEXTFONT or LABELSTYLE).
+fn apply_label_set(app: &mut CadApp, p: Option<(&'static str, Value)>) {
+    if let Some((cmd, p)) = p
+        && let Err(e) = app.run(cmd, p)
     {
         app.session.echo(e);
     }
 }
 
-/// Line labels or survey points among the selection: the font and plotted height of their text
-/// (LABELSTYLE). Returns the change to make.
+/// The font a text style draws with (the style's name when it isn't one).
+fn font_of(d: &cadcraft_engine::doc::Drawing, style: &str) -> String {
+    d.text_styles.iter().find(|t| t.name.eq_ignore_ascii_case(style)).map_or_else(|| style.to_string(), |t| t.font.clone())
+}
+
+/// A font drop-down showing `current`: the drawing's own fonts, then every font CADCraft can use
+/// (built-in ones by their names). Returns the font file or name chosen.
+pub(crate) fn font_menu(ui: &mut egui::Ui, d: &cadcraft_engine::doc::Drawing, current: &str) -> Option<String> {
+    let known = cadcraft_fonts::ttf::installed();
+    let shown_name = |n: &str| known.iter().find(|f| f.name.eq_ignore_ascii_case(n)).and_then(|f| f.family.clone()).unwrap_or_else(|| n.to_string());
+    let shown = if current.is_empty() { cadcraft_fonts::BUILTIN_FONT.to_string() } else { shown_name(current) };
+    let mut out = None;
+    ui.menu_button(shown, |ui| {
+        egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+            let mut names: Vec<String> = Vec::new();
+            for t in &d.text_styles {
+                if !t.font.is_empty() && !names.iter().any(|n| n.eq_ignore_ascii_case(&t.font)) {
+                    names.push(t.font.clone());
+                }
+            }
+            if !names.iter().any(|n| n.eq_ignore_ascii_case(cadcraft_fonts::BUILTIN_FONT)) {
+                names.push(cadcraft_fonts::BUILTIN_FONT.to_string());
+            }
+            for f in known.iter().take(400) {
+                if !names.iter().any(|n| n.eq_ignore_ascii_case(&f.name)) {
+                    names.push(f.name.clone());
+                }
+            }
+            for n in names {
+                if ui.button(shown_name(&n)).on_hover_text(&n).clicked() {
+                    out = Some(n);
+                    ui.close();
+                }
+            }
+        });
+    });
+    out
+}
+
+/// Text, line labels or survey points among the selection: the font of their text (TEXTFONT)
+/// and, for labels, its plotted height (LABELSTYLE). Returns the command and change to make.
 fn label_rows(
     d: &cadcraft_engine::doc::Drawing,
     ui: &mut egui::Ui,
     sel: &[cadcraft_engine::doc::Handle],
     group: &dyn Fn(&mut egui::Ui, &str),
     bad: &mut Option<String>,
-) -> Option<Value> {
+) -> Option<(&'static str, Value)> {
     use cadcraft_engine::doc::EntityKind;
-    let labels: Vec<&cadcraft_engine::doc::Insert> = sel
-        .iter()
-        .filter_map(|h| match d.entity(*h).map(|e| &e.kind) {
-            Some(EntityKind::Insert(i)) if cadcraft_engine::cmd::linelabel::is_labelled(i) => Some(i),
-            _ => None,
-        })
-        .collect();
-    if labels.is_empty() {
+    let mut label_hexes: Vec<String> = Vec::new();
+    let mut hexes: Vec<String> = Vec::new();
+    use cadcraft_engine::cmd::textformat::{mtext_underlined, text_underlined};
+    let mut fonts: Vec<String> = Vec::new();
+    let mut heights: Vec<String> = Vec::new();
+    let mut underlined: Vec<bool> = Vec::new();
+    for h in sel {
+        match d.entity(*h).map(|e| &e.kind) {
+            Some(EntityKind::Insert(i)) if cadcraft_engine::cmd::linelabel::is_labelled(i) => {
+                for a in i.attribs.iter().filter(|a| !a.invisible) {
+                    fonts.push(font_of(d, &a.text.style));
+                    heights.push(format!("{:.3}", a.text.height));
+                    underlined.push(text_underlined(&a.text.value));
+                }
+                label_hexes.push(h.hex());
+            }
+            Some(EntityKind::Text(t)) => {
+                fonts.push(font_of(d, &t.style));
+                underlined.push(text_underlined(&t.value));
+            }
+            Some(EntityKind::MText(t)) => {
+                fonts.push(font_of(d, &t.style));
+                underlined.push(mtext_underlined(&t.contents));
+            }
+            Some(EntityKind::AttDef(a)) => {
+                fonts.push(font_of(d, &a.text.style));
+                underlined.push(text_underlined(&a.text.value));
+            }
+            _ => continue,
+        }
+        hexes.push(h.hex());
+    }
+    if hexes.is_empty() {
         return None;
     }
-    let hexes: Vec<String> =
-        sel.iter().filter(|h| matches!(d.entity(**h).map(|e| &e.kind), Some(EntityKind::Insert(i)) if cadcraft_engine::cmd::linelabel::is_labelled(i))).map(|h| h.hex()).collect();
-    let texts: Vec<&cadcraft_engine::doc::Text> = labels.iter().flat_map(|i| i.attribs.iter().filter(|a| !a.invisible).map(|a| &a.text)).collect();
-    let font_of = |style: &str| d.text_styles.iter().find(|t| t.name.eq_ignore_ascii_case(style)).map_or_else(|| style.to_string(), |t| t.font.clone());
-    let same = |v: Vec<String>| match v.first() {
+    let same = |v: &[String]| match v.first() {
         Some(f) if v.iter().all(|x| x == f) => f.clone(),
         Some(_) => "*VARIES*".to_string(),
         None => String::new(),
     };
-    let font = same(texts.iter().map(|t| font_of(&t.style)).collect());
-    let height = same(texts.iter().map(|t| format!("{:.3}", t.height)).collect());
-    let mut out: Option<Value> = None;
-    group(ui, "Label text");
+    let mut out = None;
+    group(ui, if label_hexes.is_empty() { "Text font" } else { "Label text" });
     prop_row(ui, "Font", |ui| {
-        let shown = if font.is_empty() { "Standard".to_string() } else { font.clone() };
-        ui.menu_button(shown, |ui| {
-            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                // The drawing's own fonts first, then every font CADCraft can use.
-                let mut names: Vec<String> = Vec::new();
-                for t in &d.text_styles {
-                    if !t.font.is_empty() && !names.iter().any(|n| n.eq_ignore_ascii_case(&t.font)) {
-                        names.push(t.font.clone());
-                    }
-                }
-                for f in cadcraft_fonts::ttf::installed().into_iter().take(400) {
-                    if !names.iter().any(|n| n.eq_ignore_ascii_case(&f.name)) {
-                        names.push(f.name);
-                    }
-                }
-                for n in names {
-                    if ui.button(&n).clicked() {
-                        out = Some(json!({ "handles": hexes, "font": n }));
-                        ui.close();
-                    }
-                }
-            });
-        });
-    });
-    prop_row(ui, "Text height (plotted, in)", |ui| {
-        if let Some(v) = number(edit_field(ui, ui.scope_id().with(("lblh", &hexes)), height.clone()), bad) {
-            if v > 0.0 && v <= 10.0 {
-                out = Some(json!({ "handles": hexes, "height": v }));
-            } else {
-                *bad = Some("The plotted text height must be over 0 and at most 10 inches.".into());
-            }
+        if let Some(n) = font_menu(ui, d, &same(&fonts)) {
+            out = Some(("textfont", json!({ "handles": hexes, "font": n })));
         }
     });
+    // Bold / italic by the font's face, underline by the text's code; checked when all are.
+    let styles: Vec<(bool, bool)> = fonts.iter().map(|f| cadcraft_fonts::bundled::font_style(f)).collect();
+    let flags = [
+        ("Bold", "bold", !styles.is_empty() && styles.iter().all(|s| s.0)),
+        ("Italic", "italic", !styles.is_empty() && styles.iter().all(|s| s.1)),
+        ("Underline", "underline", !underlined.is_empty() && underlined.iter().all(|u| *u)),
+    ];
+    for (label, key, on) in flags {
+        prop_row(ui, label, |ui| {
+            let mut v = on;
+            if ui.checkbox(&mut v, "").changed() {
+                out = Some(("textformat", json!({ "handles": hexes, key: v })));
+            }
+        });
+    }
+    if !label_hexes.is_empty() {
+        prop_row(ui, "Text height (plotted, in)", |ui| {
+            if let Some(v) = number(edit_field(ui, ui.scope_id().with(("lblh", &label_hexes)), same(&heights)), bad) {
+                if v > 0.0 && v <= 10.0 {
+                    out = Some(("labelstyle", json!({ "handles": label_hexes, "height": v })));
+                } else {
+                    *bad = Some("The plotted text height must be over 0 and at most 10 inches.".into());
+                }
+            }
+        });
+    }
     out
 }
 
@@ -994,6 +1049,12 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
         prop_row(ui, "Text style", |ui| {
             if let Some(n) = pick_menu(ui, &h.str("TEXTSTYLE", "Standard"), text_styles) {
                 act("style.current", json!({ "name": n }));
+            }
+        });
+        // The font new text is drawn in: picking one makes (or reuses) a style for it.
+        prop_row(ui, "Text font", |ui| {
+            if let Some(n) = font_menu(ui, d, &font_of(d, &h.str("TEXTSTYLE", "Standard"))) {
+                act("textfont", json!({ "handles": [], "font": n }));
             }
         });
         prop_row(ui, "Dimension style", |ui| {
