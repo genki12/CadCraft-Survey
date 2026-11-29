@@ -134,6 +134,8 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.points.export", "Export Points...", &["Insert", "Export Points..."], None),
     ("ui.dialog.pointlist", "Point List...", &["Insert", "Point List..."], None),
     ("ui.dialog.kmz", "Export KMZ...", &["Insert", "Export KMZ..."], None),
+    ("ui.linelabel", "Label Lines and Arcs", &["Insert", "Label Lines and Arcs"], None),
+    ("ui.linelabel.update", "Update Line Labels", &["Insert", "Update Line Labels"], None),
     ("ui.geolive", "Live Aerial Background", &["Insert", "Live Aerial Background"], None),
     ("ui.geomap", "Place Aerial Image (current view)", &["Insert", "Place Aerial Image (current view)"], None),
     ("ui.dialog.commands", "Command Reference", &["Help", "CADCraft Help"], Some("F1")),
@@ -204,6 +206,8 @@ fn run_survey_command(app: &mut CadApp, id: &str, params: &Value) -> Option<Resu
             Ok(Value::Null)
         }
         "geomap" if params.is_null() => Ok(crate::geodlg::start_fetch(app)),
+        "ui.linelabel" => Ok(crate::geodlg::label_lines(app)),
+        "ui.linelabel.update" => Ok(crate::geodlg::update_line_labels(app)),
         _ => return None,
     })
 }

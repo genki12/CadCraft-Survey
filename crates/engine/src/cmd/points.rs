@@ -224,7 +224,7 @@ pub fn detect(rows: &[Row]) -> Format {
     if n > 0 && rows.iter().take(n).filter(|r| looks(r)).count() * 2 > n { Format::LatLong } else { Format::Pnezd }
 }
 
-fn ensure_layer(s: &mut Session, name: &str, aci: i16) -> Result<()> {
+pub(crate) fn ensure_layer(s: &mut Session, name: &str, aci: i16) -> Result<()> {
     let d = s.doc_mut()?;
     if d.layer(name).is_none() {
         let mut l = Layer::new(name);
@@ -384,7 +384,7 @@ fn place(s: &mut Session, pt: &NewPoint<'_>, style: &str) -> Result<cadcraft_doc
 }
 
 /// The drawing's scales, the current one included.
-fn all_scales(d: &cadcraft_doc::Drawing) -> Vec<cadcraft_doc::AnnoScale> {
+pub(crate) fn all_scales(d: &cadcraft_doc::Drawing) -> Vec<cadcraft_doc::AnnoScale> {
     let mut v: Vec<_> = d.scales.iter().filter(|s| s.is_valid()).cloned().collect();
     let cur = d.current_anno_scale();
     if !v.iter().any(|s| s.name == cur.name) {
@@ -746,11 +746,11 @@ fn run_pointscale(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
     d.header.set_str("CANNOSCALE", &sc.name);
-    // Survey points made before this scale was in the list support it too.
+    // Survey points and line labels made before this scale was in the list support it too.
     let hs: Vec<cadcraft_doc::Handle> = d
         .model
         .iter()
-        .filter(|e| matches!(&e.kind, EntityKind::Insert(i) if is_survey_insert(i)))
+        .filter(|e| matches!(&e.kind, EntityKind::Insert(i) if is_survey_insert(i) || super::linelabel::is_label(i)))
         .filter(|e| !e.common.anno_scales.iter().any(|x| x.name == sc.name))
         .map(|e| e.handle)
         .collect();

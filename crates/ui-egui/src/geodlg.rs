@@ -91,6 +91,38 @@ fn report(app: &mut CadApp, text: String) {
     app.geo.status = text;
 }
 
+/// Label the selected lines, arcs and polylines (bearing/distance, curve data), annotative.
+pub fn label_lines(app: &mut CadApp) -> Value {
+    let text = match app.run("linelabel", json!({})) {
+        Ok(v) => format!(
+            "Labelled {} segment(s) on {} object(s){}. They resize with the drawing scale; after editing the linework use Update Line Labels.",
+            v.get("labels").and_then(Value::as_u64).unwrap_or(0),
+            v.get("objects").and_then(Value::as_u64).unwrap_or(0),
+            match v.get("skipped").and_then(Value::as_u64).unwrap_or(0) {
+                0 => String::new(),
+                n => format!(" ({n} other object(s) skipped)"),
+            }
+        ),
+        Err(e) => e,
+    };
+    report(app, text);
+    Value::Null
+}
+
+/// Move and rewrite every line label after the linework changed.
+pub fn update_line_labels(app: &mut CadApp) -> Value {
+    let text = match app.run("linelabel.update", json!({})) {
+        Ok(v) => format!(
+            "Line labels: {} updated, {} removed (their object was gone).",
+            v.get("updated").and_then(Value::as_u64).unwrap_or(0),
+            v.get("removed").and_then(Value::as_u64).unwrap_or(0)
+        ),
+        Err(e) => e,
+    };
+    report(app, text);
+    Value::Null
+}
+
 /// Start downloading an aerial image of the current model view. Returns the request, or the
 /// reason nothing was requested.
 pub fn start_fetch(app: &mut CadApp) -> Value {

@@ -22,6 +22,7 @@ pub(crate) mod hatch;
 mod image;
 mod inquiry;
 pub mod kmz;
+pub mod linelabel;
 mod layer;
 mod layout;
 mod lisp;
@@ -183,6 +184,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(geo::specs());
         v.extend(points::specs());
         v.extend(kmz::specs());
+        v.extend(linelabel::specs());
         v.extend(file::alias_specs());
         v.extend(audit::specs());
         v.extend(edit::specs());

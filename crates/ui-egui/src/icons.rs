@@ -153,6 +153,8 @@ pub enum Icon {
     PointList,
     /// KMZ export (a map pin over a path).
     Kmz,
+    /// Line labels (a slanted line with bearing text above and below it).
+    LineLabel,
     Distance,
     Area,
     List,
@@ -445,6 +447,11 @@ fn paint_draw_tools(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32, dim: bool
             pen.la(3.0, 12.0, 21.0, 12.0);
             pen.l(5.0, 7.5, 19.0, 7.5);
             pen.l(5.0, 16.5, 19.0, 16.5);
+        }
+        LineLabel => {
+            pen.la(3.0, 19.0, 21.0, 7.0);
+            pen.l(5.0, 13.0, 14.0, 7.0);
+            pen.l(10.0, 19.5, 19.0, 13.5);
         }
         Kmz => {
             pen.poly(&[(3.0, 20.0), (8.0, 15.0), (13.0, 18.0), (21.0, 12.0)], false, a);

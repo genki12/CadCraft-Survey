@@ -258,3 +258,67 @@ fn kmzexport_points_linework_and_selection() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn linelabel_labels_lines_arcs_and_segments_and_follows_edits() {
+    use cadcraft_engine::doc::{Arc as ArcE, Line, LwPolyline};
+    use cadcraft_engine::geom::{PolyVertex, Vec2, Vec3};
+    let mut s = Session::new();
+    s.execute("new", &json!({})).unwrap();
+    let line = s.add_entity(EntityKind::Line(Line { a: Vec3::new(1000.0, 1000.0, 0.0), b: Vec3::new(1100.0, 1100.0, 0.0) })).unwrap();
+    let arc = s
+        .add_entity(EntityKind::Arc(ArcE { center: Vec3::new(0.0, 0.0, 0.0), radius: 100.0, start: 0.0, end: std::f64::consts::FRAC_PI_2 }))
+        .unwrap();
+    let b = (std::f64::consts::FRAC_PI_2 / 4.0).tan();
+    let pl = s
+        .add_entity(EntityKind::LwPolyline(LwPolyline {
+            vertices: vec![
+                PolyVertex { bulge: 0.0, ..PolyVertex::new(Vec2::new(0.0, 500.0)) },
+                PolyVertex { bulge: b, ..PolyVertex::new(Vec2::new(200.0, 500.0)) },
+                PolyVertex::new(Vec2::new(300.0, 600.0)),
+            ],
+            closed: false,
+            const_width: 0.0,
+            elevation: 0.0,
+            plinegen: false,
+        }))
+        .unwrap();
+    assert!(s.execute("linelabel", &json!({ "handles": [] })).is_err(), "nothing to label");
+    let r = s.execute("linelabel", &json!({ "handles": [line.hex(), arc.hex(), pl.hex()] })).unwrap();
+    assert_eq!((r["labels"].as_u64(), r["objects"].as_u64()), (Some(4), Some(3)), "{r}");
+    let labels = |s: &Session| -> Vec<cadcraft_engine::doc::Insert> {
+        s.doc()
+            .unwrap()
+            .model
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EntityKind::Insert(i) if i.block == "SEG_LABEL" => Some(i.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let att = |i: &cadcraft_engine::doc::Insert, tag: &str| i.attribs.iter().find(|a| a.tag == tag).map(|a| a.text.value.clone()).unwrap_or_default();
+    let all = labels(&s);
+    let l = all.iter().find(|i| att(i, "SRC") == format!("{}:0", line.hex())).unwrap();
+    assert_eq!((att(l, "L1").as_str(), att(l, "L2").as_str()), ("N 45°00'00\" E", "141.42'"));
+    assert!((l.insert.x - 1050.0).abs() < 1e-9 && (l.rotation - std::f64::consts::FRAC_PI_4).abs() < 1e-9);
+    let a = all.iter().find(|i| att(i, "SRC") == format!("{}:0", arc.hex())).unwrap();
+    assert_eq!(att(a, "L1"), "R=100.00' L=157.08'");
+    let curve = all.iter().find(|i| att(i, "SRC") == format!("{}:1", pl.hex())).unwrap();
+    assert_eq!(att(curve, "L1"), "R=100.00' L=157.08'", "the bulged polyline segment");
+    // Annotative: drawn at the drawing scale, about the line's middle.
+    s.execute("pointscale", &json!({ "scale": 40 })).unwrap();
+    let e = s.doc().unwrap().model.iter().find(|e| matches!(&e.kind, EntityKind::Insert(i) if i.block == "SEG_LABEL")).unwrap().clone();
+    assert!(cadcraft_engine::doc::is_annotative(&e) && e.common.supports_scale("1:40"));
+    // Labelling again replaces, not duplicates.
+    s.execute("linelabel", &json!({ "handles": [line.hex()] })).unwrap();
+    assert_eq!(labels(&s).len(), 4);
+    // Move the line: the update follows it; erase the arc: its label goes.
+    s.doc_mut().unwrap().modify_entity(line, |e| if let EntityKind::Line(l) = &mut e.kind { l.b = Vec3::new(1000.0, 900.0, 0.0) }).unwrap();
+    s.doc_mut().unwrap().remove_entity(arc);
+    let r = s.execute("linelabel.update", &json!({})).unwrap();
+    assert_eq!((r["updated"].as_u64(), r["removed"].as_u64()), (Some(1), Some(1)), "{r}");
+    let l = labels(&s).into_iter().find(|i| att(i, "SRC") == format!("{}:0", line.hex())).unwrap();
+    assert_eq!((att(&l, "L1").as_str(), att(&l, "L2").as_str()), ("S 0°00'00\" E", "100.00'"));
+    assert!((l.insert.y - 950.0).abs() < 1e-9, "at the moved line's middle");
+}
