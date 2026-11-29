@@ -14,6 +14,17 @@
   <br><sub>Sample points over the live aerial background, Texas South Central zone, drawing scale 1" = 40'. Imagery: Esri, Vantor, Earthstar Geographics, and the GIS User Community.</sub>
 </p>
 
+> [!WARNING]
+> **Not a survey. No surveying services.** CadCraft Survey is a free drafting tool for reference
+> only. Its author does not offer land surveying or any other professional services, and nothing
+> it produces is a survey, a boundary determination, or a professional opinion. In Texas, only a
+> Registered Professional Land Surveyor (RPLS) may practice land surveying. Coordinates,
+> conversions, imagery and exported files can be wrong: don't rely on them for title, boundary,
+> construction or any professional purpose without verification by a licensed surveyor. The
+> software is provided "as is", without warranty, and you use it at your own risk; the author is
+> not liable for any loss, including lost or corrupted data, drawings or work. Save often and keep
+> backups. See [Disclaimer](#disclaimer).
+
 ## What it is for
 
 CadCraft Survey is for surveyors, technicians and engineers who need to get field points into
@@ -82,6 +93,29 @@ internet connection. Everything else works offline.
   the DXF.
 - KMZ linework covers lines, polylines, arcs, circles, ellipses, splines and 3D polylines. Text,
   hatches, dimensions and the contents of blocks other than survey points are not exported.
+
+## Disclaimer
+
+**The author of CadCraft Survey does not offer land surveying or any other professional
+services.** CadCraft Survey is free software for general drafting and reference. Nothing it
+produces is a survey, a boundary determination, a legal description or a professional opinion,
+and using it creates no surveyor–client or other professional relationship. In Texas, only a
+Registered Professional Land Surveyor (RPLS) licensed by the Texas Board of Professional
+Engineers and Land Surveyors may practice land surveying.
+
+**Do not rely on the results.** Coordinates, State Plane and datum conversions, imported or
+computed points, aerial imagery, and DXF, CSV and KMZ output can be wrong or incomplete. Do not
+use them in place of a survey, or for title, boundary, conveyance, construction, permitting or any
+other professional or legal purpose. Check everything against the source data and have a licensed
+surveyor verify anything that matters.
+
+**Use at your own risk.** The software is provided "as is", without warranties of any kind,
+express or implied, including accuracy, merchantability, fitness for a particular purpose and
+non-infringement (see also the warranty and liability sections of the [MIT](LICENSE-MIT) and
+[Apache-2.0](LICENSE-APACHE) licenses). To the fullest extent the law allows, neither the author of
+CadCraft Survey nor the CADCraft authors are liable for any loss or damage arising from its use or
+inability to use it, including lost, corrupted or unsaved data, drawings or work, and decisions
+made in reliance on it. Save your work often and keep your own backups.
 
 ## Credit
 
