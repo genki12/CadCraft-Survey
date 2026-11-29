@@ -43,7 +43,7 @@ const TOOLBAR: &[&[(Icon, &str, &str, Option<&str>)]] = &[
         (Icon::PointImport, "ui.dialog.points", "Survey Points (import, add, export)", None),
         (Icon::PointList, "ui.dialog.pointlist", "Point List", None),
         (Icon::Kmz, "ui.dialog.kmz", "Export KMZ (Google Earth)", None),
-        (Icon::LineLabel, "ui.linelabel", "Label Lines and Arcs (select first)", None),
+        (Icon::LineLabel, "ui.linelabel", "Label Lines and Arcs (pick each line or arc)", None),
     ],
     &[(Icon::Help, "ui.dialog.about", "Help", None)],
 ];

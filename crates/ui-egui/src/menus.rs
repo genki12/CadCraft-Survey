@@ -206,7 +206,8 @@ fn run_survey_command(app: &mut CadApp, id: &str, params: &Value) -> Option<Resu
             Ok(Value::Null)
         }
         "geomap" if params.is_null() => Ok(crate::geodlg::start_fetch(app)),
-        "ui.linelabel" => Ok(crate::geodlg::label_lines(app)),
+        // Command first, then pick: each line, arc or polyline segment is labelled as it is picked.
+        "ui.linelabel" => app.session.start("linelabel").map(|()| Value::Null).map_err(|e| e.to_string()),
         "ui.linelabel.update" => Ok(crate::geodlg::update_line_labels(app)),
         _ => return None,
     })

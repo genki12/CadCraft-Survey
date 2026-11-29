@@ -605,6 +605,85 @@ fn pick_menu(ui: &mut egui::Ui, current: &str, items: impl IntoIterator<Item = S
     out
 }
 
+/// Run the label font/height change chosen in Properties.
+fn apply_label_set(app: &mut CadApp, p: Option<Value>) {
+    if let Some(p) = p
+        && let Err(e) = app.run("labelstyle", p)
+    {
+        app.session.echo(e);
+    }
+}
+
+/// Line labels or survey points among the selection: the font and plotted height of their text
+/// (LABELSTYLE). Returns the change to make.
+fn label_rows(
+    d: &cadcraft_engine::doc::Drawing,
+    ui: &mut egui::Ui,
+    sel: &[cadcraft_engine::doc::Handle],
+    group: &dyn Fn(&mut egui::Ui, &str),
+    bad: &mut Option<String>,
+) -> Option<Value> {
+    use cadcraft_engine::doc::EntityKind;
+    let labels: Vec<&cadcraft_engine::doc::Insert> = sel
+        .iter()
+        .filter_map(|h| match d.entity(*h).map(|e| &e.kind) {
+            Some(EntityKind::Insert(i)) if cadcraft_engine::cmd::linelabel::is_labelled(i) => Some(i),
+            _ => None,
+        })
+        .collect();
+    if labels.is_empty() {
+        return None;
+    }
+    let hexes: Vec<String> =
+        sel.iter().filter(|h| matches!(d.entity(**h).map(|e| &e.kind), Some(EntityKind::Insert(i)) if cadcraft_engine::cmd::linelabel::is_labelled(i))).map(|h| h.hex()).collect();
+    let texts: Vec<&cadcraft_engine::doc::Text> = labels.iter().flat_map(|i| i.attribs.iter().filter(|a| !a.invisible).map(|a| &a.text)).collect();
+    let font_of = |style: &str| d.text_styles.iter().find(|t| t.name.eq_ignore_ascii_case(style)).map_or_else(|| style.to_string(), |t| t.font.clone());
+    let same = |v: Vec<String>| match v.first() {
+        Some(f) if v.iter().all(|x| x == f) => f.clone(),
+        Some(_) => "*VARIES*".to_string(),
+        None => String::new(),
+    };
+    let font = same(texts.iter().map(|t| font_of(&t.style)).collect());
+    let height = same(texts.iter().map(|t| format!("{:.3}", t.height)).collect());
+    let mut out: Option<Value> = None;
+    group(ui, "Label text");
+    prop_row(ui, "Font", |ui| {
+        let shown = if font.is_empty() { "Standard".to_string() } else { font.clone() };
+        ui.menu_button(shown, |ui| {
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                // The drawing's own fonts first, then every font CADCraft can use.
+                let mut names: Vec<String> = Vec::new();
+                for t in &d.text_styles {
+                    if !t.font.is_empty() && !names.iter().any(|n| n.eq_ignore_ascii_case(&t.font)) {
+                        names.push(t.font.clone());
+                    }
+                }
+                for f in cadcraft_fonts::ttf::installed().into_iter().take(400) {
+                    if !names.iter().any(|n| n.eq_ignore_ascii_case(&f.name)) {
+                        names.push(f.name);
+                    }
+                }
+                for n in names {
+                    if ui.button(&n).clicked() {
+                        out = Some(json!({ "handles": hexes, "font": n }));
+                        ui.close();
+                    }
+                }
+            });
+        });
+    });
+    prop_row(ui, "Text height (plotted, in)", |ui| {
+        if let Some(v) = number(edit_field(ui, ui.scope_id().with(("lblh", &hexes)), height.clone()), bad) {
+            if v > 0.0 && v <= 10.0 {
+                out = Some(json!({ "handles": hexes, "height": v }));
+            } else {
+                *bad = Some("The plotted text height must be over 0 and at most 10 inches.".into());
+            }
+        }
+    });
+    out
+}
+
 /// A greyed value with no command behind it yet: visibly inert, never a silent dead button.
 fn unavailable(ui: &mut egui::Ui, text: &str) {
     value_box(ui, crate::i18n::t(text), false, false).on_hover_text(crate::tl!("Not available yet"));
@@ -1120,6 +1199,8 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
             }
         });
     };
+    // Survey labels and points: their font and size, right under General.
+    let label_set = label_rows(d, ui, &sel, &group, &mut bad);
     if sel.len() == 1 {
         group(ui, "Geometry");
         match &e.kind {
@@ -1534,6 +1615,7 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
         let _ = app.run("properties.set", p);
     }
     report_bad(app, bad);
+    apply_label_set(app, label_set);
     if let Some(p) = custom_set {
         let _ = app.run("blocks.reference.set", p);
     }

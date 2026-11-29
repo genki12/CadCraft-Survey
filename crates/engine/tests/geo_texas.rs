@@ -322,3 +322,109 @@ fn linelabel_labels_lines_arcs_and_segments_and_follows_edits() {
     assert_eq!((att(&l, "L1").as_str(), att(&l, "L2").as_str()), ("S 0°00'00\" E", "100.00'"));
     assert!((l.insert.y - 950.0).abs() < 1e-9, "at the moved line's middle");
 }
+
+#[test]
+fn linelabel_command_then_pick_labels_each_pick() {
+    use cadcraft_engine::Input;
+    use cadcraft_engine::geom::Vec2;
+    let mut s = Session::new();
+    s.execute("setvar", &json!({ "name": "OSMODE", "value": 0 })).unwrap();
+    s.execute("line", &json!({ "points": [[0, 0], [100, 0]] })).unwrap();
+    let pl = s.execute("pline", &json!({ "points": [[0, 50], [100, 50], [100, 150]] })).unwrap()["handle"].as_str().unwrap().to_string();
+    let count = |s: &Session| {
+        s.doc().unwrap().model.iter().filter(|e| matches!(&e.kind, EntityKind::Insert(i) if i.block == "SEG_LABEL")).count()
+    };
+    s.execute("select", &json!({ "handles": [] })).ok();
+    s.start("linelabel").unwrap();
+    assert!(s.prompt_text().contains("Select line, arc or polyline segment"), "{}", s.prompt_text());
+    s.input(Input::Point(Vec2::new(50.0, 0.0))).unwrap();
+    assert_eq!(count(&s), 1, "labelled as soon as it was picked");
+    // A pick on the polyline's second segment labels just that segment.
+    s.input(Input::Point(Vec2::new(100.0, 120.0))).unwrap();
+    assert_eq!(count(&s), 2);
+    let lbl = s
+        .doc()
+        .unwrap()
+        .model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EntityKind::Insert(i) if i.block == "SEG_LABEL" => i.attribs.iter().find(|a| a.tag == "SRC").map(|a| a.text.value.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(lbl.contains(&format!("{pl}:1")), "{lbl:?}");
+    // Picking it again replaces its label; Whole labels every segment.
+    s.input(Input::Point(Vec2::new(100.0, 120.0))).unwrap();
+    assert_eq!(count(&s), 2);
+    s.input(Input::Keyword("Whole".into())).unwrap();
+    s.input(Input::Point(Vec2::new(50.0, 50.0))).unwrap();
+    assert_eq!(count(&s), 3, "line + both polyline segments");
+    // A miss keeps the command going; Enter ends it with the labels kept.
+    s.input(Input::Point(Vec2::new(500.0, 500.0))).unwrap();
+    assert!(s.running.is_some());
+    s.input(Input::Enter).unwrap();
+    assert!(s.running.is_none());
+    assert_eq!(count(&s), 3);
+}
+
+#[test]
+fn labelstyle_changes_font_and_plotted_height_of_labels_and_points() {
+    let mut s = Session::new();
+    s.execute("geographiclocation", &json!({ "epsg": 2278 })).unwrap();
+    let line = s.execute("line", &json!({ "points": [[0, 0], [100, 0]] })).unwrap()["handles"][0].as_str().unwrap().to_string();
+    s.execute("linelabel", &json!({ "handles": [line] })).unwrap();
+    s.execute("pointadd", &json!({ "at": [50, 50], "description": "IRF" })).unwrap();
+    let inserts = |s: &Session| -> Vec<(String, String, cadcraft_engine::doc::Insert)> {
+        s.doc()
+            .unwrap()
+            .model
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EntityKind::Insert(i) => Some((e.handle.hex(), i.block.clone(), i.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+    let hs: Vec<String> = inserts(&s).iter().map(|x| x.0.clone()).collect();
+    assert_eq!(hs.len(), 2);
+    let pt_before = inserts(&s).into_iter().find(|x| x.1 == "SURVEY_PT").unwrap().2;
+    let r = s.execute("labelstyle", &json!({ "handles": hs, "font": "arial.ttf", "height": 0.12 })).unwrap();
+    assert_eq!(r["changed"].as_u64(), Some(2), "{r}");
+    let style = r["style"].as_str().unwrap().to_string();
+    assert!(s.doc().unwrap().text_styles.iter().any(|t| t.name == style && t.font == "arial.ttf"), "{style}");
+    for (_, block, i) in inserts(&s) {
+        for a in i.attribs.iter().filter(|a| !a.invisible) {
+            assert_eq!((a.text.style.as_str(), a.text.height), (style.as_str(), 0.12), "{block} {}", a.tag);
+        }
+    }
+    // A point's labels keep their layout around the node, 1.5 times further out.
+    let pt = inserts(&s).into_iter().find(|x| x.1 == "SURVEY_PT").unwrap().2;
+    let (a0, a1) = (&pt_before.attribs[0].text.insert, &pt.attribs[0].text.insert);
+    assert!(((a1.x - pt.insert.x) - 1.5 * (a0.x - pt_before.insert.x)).abs() < 1e-9);
+    // New labels follow the choice; the same font reuses its style.
+    let l2 = s.execute("line", &json!({ "points": [[0, 10], [100, 10]] })).unwrap()["handles"][0].as_str().unwrap().to_string();
+    s.execute("linelabel", &json!({ "handles": [l2] })).unwrap();
+    assert!(inserts(&s).iter().filter(|x| x.1 == "SEG_LABEL").all(|x| x.2.attribs[0].text.style == style && x.2.attribs[0].text.height == 0.12));
+    assert_eq!(s.execute("labelstyle", &json!({ "handles": [], "font": "arial.ttf" })).unwrap()["style"].as_str(), Some(style.as_str()));
+    // And updating a label keeps its font and size.
+    s.execute("linelabel.update", &json!({})).unwrap();
+    assert!(inserts(&s).iter().filter(|x| x.1 == "SEG_LABEL").all(|x| x.2.attribs[0].text.style == style && x.2.attribs[0].text.height == 0.12));
+    assert!(s.execute("labelstyle", &json!({ "handles": [] })).is_err());
+}
+
+#[test]
+fn a_label_is_picked_by_clicking_its_text() {
+    let mut s = Session::new();
+    s.execute("setvar", &json!({ "name": "OSMODE", "value": 0 })).unwrap();
+    let line = s.execute("line", &json!({ "points": [[0, 0], [100, 0]] })).unwrap()["handles"][0].as_str().unwrap().to_string();
+    s.execute("pointscale", &json!({ "scale": 40 })).unwrap();
+    s.execute("linelabel", &json!({ "handles": [line] })).unwrap();
+    s.execute("zoom", &json!({ "mode": "center", "center": [50, 0], "height": 200 })).unwrap();
+    // The bearing sits above the line's middle: text 0.08" × 40 = 3.2 ft tall, 1.2 ft up. Its middle
+    // is 2.8 ft above the line, away from the line and from the edges of the text's box.
+    let r = s.execute("select", &json!({ "at": [50.0, 2.8] })).unwrap();
+    let picked = r["handles"].as_array().cloned().unwrap_or_default();
+    assert_eq!(picked.len(), 1, "{r}");
+    let h = cadcraft_engine::doc::Handle::parse_hex(picked[0].as_str().unwrap()).unwrap();
+    assert!(matches!(&s.doc().unwrap().entity(h).unwrap().kind, EntityKind::Insert(i) if i.block == "SEG_LABEL"));
+}

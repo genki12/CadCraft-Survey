@@ -35,6 +35,9 @@ pub struct GeoState {
     pub pixels: u32,
     pub lat: String,
     pub lon: String,
+    /// Grid northing and easting typed to go to (US survey feet in the zone).
+    pub north: String,
+    pub east: String,
     /// Last outcome, shown in the window and the command line.
     pub status: String,
     pending: Option<Pending>,
@@ -70,6 +73,8 @@ impl Default for GeoState {
             pixels: 2048,
             lat: String::new(),
             lon: String::new(),
+            north: String::new(),
+            east: String::new(),
             status: String::new(),
             pending: None,
             live: true,
@@ -89,24 +94,6 @@ impl GeoState {
 fn report(app: &mut CadApp, text: String) {
     app.session.log.push(text.clone());
     app.geo.status = text;
-}
-
-/// Label the selected lines, arcs and polylines (bearing/distance, curve data), annotative.
-pub fn label_lines(app: &mut CadApp) -> Value {
-    let text = match app.run("linelabel", json!({})) {
-        Ok(v) => format!(
-            "Labelled {} segment(s) on {} object(s){}. They resize with the drawing scale; after editing the linework use Update Line Labels.",
-            v.get("labels").and_then(Value::as_u64).unwrap_or(0),
-            v.get("objects").and_then(Value::as_u64).unwrap_or(0),
-            match v.get("skipped").and_then(Value::as_u64).unwrap_or(0) {
-                0 => String::new(),
-                n => format!(" ({n} other object(s) skipped)"),
-            }
-        ),
-        Err(e) => e,
-    };
-    report(app, text);
-    Value::Null
 }
 
 /// Move and rewrite every line label after the linework changed.
@@ -236,6 +223,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     let current = app.session.doc().ok().and_then(zone_of);
     let mut action: Option<(&'static str, Value)> = None;
     let mut goto = false;
+    let mut goto_ne = false;
     let mut aerial = false;
     egui::Window::new(crate::tl!("Texas State Plane")).id(egui::Id::unique("geo_dialog")).open(open).resizable(false).collapsible(false).show(
         ctx,
@@ -259,14 +247,24 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
                 .small(),
             );
             ui.separator();
-            ui.heading(crate::tl!("Go to latitude/longitude"));
+            ui.heading(crate::tl!("Go to coordinates"));
             ui.add_enabled_ui(current.is_some(), |ui| {
+                // Fixed widths so the two rows line up and the numbers stay readable.
+                let label = |ui: &mut egui::Ui, t: &str| ui.add_sized([58.0, 20.0], egui::Label::new(crate::i18n::t(t)));
+                let field = |ui: &mut egui::Ui, v: &mut String, hint: &str| ui.add_sized([118.0, 20.0], egui::TextEdit::singleline(v).hint_text(hint));
                 ui.horizontal(|ui| {
-                    ui.label(crate::tl!("Lat"));
-                    ui.add(egui::TextEdit::singleline(&mut app.geo.lat).desired_width(110.0).hint_text("29.7604"));
-                    ui.label(crate::tl!("Long"));
-                    ui.add(egui::TextEdit::singleline(&mut app.geo.lon).desired_width(110.0).hint_text("-95.3698"));
-                    goto = ui.button(crate::tl!("Go")).clicked();
+                    label(ui, "Northing");
+                    field(ui, &mut app.geo.north, "13841700.00");
+                    label(ui, "Easting");
+                    field(ui, &mut app.geo.east, "3120000.00");
+                    goto_ne = ui.button(crate::tl!("Go")).on_hover_text(crate::tl!("Centre the view on this northing and easting (US survey feet in the zone)")).clicked();
+                });
+                ui.horizontal(|ui| {
+                    label(ui, "Lat");
+                    field(ui, &mut app.geo.lat, "29.7604");
+                    label(ui, "Long");
+                    field(ui, &mut app.geo.lon, "-95.3698");
+                    goto = ui.button(crate::tl!("Go")).on_hover_text(crate::tl!("Centre the view on this latitude and longitude")).clicked();
                 });
             });
             ui.separator();
@@ -313,20 +311,46 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
             (Ok(lat), Ok(lon)) => match app.run("geopoint", json!({ "lat": lat, "lon": lon })) {
                 Ok(v) => {
                     let pt = v.get("point").cloned().unwrap_or(Value::Null);
-                    // About 1,000 ft of drawing on screen: a city block or two.
-                    match app.run("zoom", json!({ "mode": "center", "center": pt, "height": 1000.0 })) {
-                        Ok(_) => app.geo.status = format!("View centred on {lat}, {lon}."),
-                        Err(e) => app.geo.status = e.to_string(),
+                    if let Some([e, n]) = pt.as_array().map(|a| [a.first().and_then(Value::as_f64), a.get(1).and_then(Value::as_f64)]) {
+                        app.geo.north = n.map(|n| format!("{n:.2}")).unwrap_or_default();
+                        app.geo.east = e.map(|e| format!("{e:.2}")).unwrap_or_default();
                     }
+                    go_to(app, pt, format!("View centred on {lat}, {lon}."));
                 }
                 Err(e) => app.geo.status = e.to_string(),
             },
             _ => app.geo.status = crate::tl!("Type latitude and longitude as decimal degrees (west is negative).").to_string(),
         }
     }
+    if goto_ne {
+        match (grid_number(&app.geo.north), grid_number(&app.geo.east)) {
+            (Some(n), Some(e)) => {
+                if let Ok(v) = app.run("geopoint", json!({ "point": [e, n] })) {
+                    app.geo.lat = v.get("lat").and_then(Value::as_f64).map(|x| format!("{x:.8}")).unwrap_or_default();
+                    app.geo.lon = v.get("lon").and_then(Value::as_f64).map(|x| format!("{x:.8}")).unwrap_or_default();
+                }
+                go_to(app, json!([e, n]), format!("View centred on N {n:.2}, E {e:.2}."));
+            }
+            _ => app.geo.status = crate::tl!("Type the northing and easting in US survey feet, e.g. 13841700.00 and 3120000.00.").to_string(),
+        }
+    }
     if aerial {
         start_fetch(app);
     }
+}
+
+/// A grid coordinate as typed: digits with optional thousands commas, spaces or a trailing ' or ft.
+fn grid_number(t: &str) -> Option<f64> {
+    let t: String = t.trim().trim_end_matches("ft").trim_end_matches('\'').chars().filter(|c| !matches!(c, ',' | ' ')).collect();
+    t.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// Centre the view on drawing point `pt` with about 1,000 ft on screen (a city block or two).
+fn go_to(app: &mut CadApp, pt: Value, done: String) {
+    app.geo.status = match app.run("zoom", json!({ "mode": "center", "center": pt, "height": 1000.0 })) {
+        Ok(_) => done,
+        Err(e) => e.to_string(),
+    };
 }
 
 /// Toggle the live aerial background (Insert ▸ Live Aerial Background, the toolbar's aerial button).

@@ -13,12 +13,14 @@
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
-use cadcraft_doc::{Attrib, Block, Common, Drawing, Entity, EntityKind, HAlign, Handle, Insert, Text, VAlign};
+use cadcraft_doc::{Attrib, Block, Common, Entity, EntityKind, HAlign, Handle, Insert, Text, VAlign};
 use cadcraft_geom::{Vec2, Vec3};
 use serde_json::{Value, json};
 
 use super::points::{PAPER_HEIGHT, all_scales, ensure_layer};
+use super::curves::pick_at;
 use super::{CommandSpec, bad};
+use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{Result, Session};
 
 const ID: &str = "linelabel";
@@ -30,6 +32,9 @@ const TAG_BELOW: &str = "L2";
 const TAG_SRC: &str = "SRC";
 /// Gap between the linework and the label text, on paper (inches).
 const GAP: f64 = 0.03;
+/// Session-only header variables: the text style and plotted height chosen for labels (LABELSTYLE).
+pub const STYLE_VAR: &str = "CADCRAFT_LBLSTYLE";
+pub const HEIGHT_VAR: &str = "CADCRAFT_LBLHEIGHT";
 /// Most objects labelled in one call.
 const MAX_OBJECTS: usize = 20_000;
 /// Most segments labelled on one polyline.
@@ -39,7 +44,14 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(ID, "Label Lines and Arcs", run_linelabel).alias(&["labellines", "brgdist", "seglabel"]).params(
             "{handles?: [hex] (lines, arcs, polylines; default the selection), decimals?: distance decimals (default 2)} → {labels, objects, skipped}: \
-             bearing/distance on lines and segments, radius/length/delta/chord on arcs; annotative (drawing scale); a new label replaces the old one",
+             bearing/distance on lines and segments, radius/length/delta/chord on arcs; annotative (drawing scale); a new label replaces the old one; \
+             interactive: labels the selection, then each line, arc or polyline segment as it is picked, until Enter",
+        )
+        .interactive(|_| Ok(Box::new(LabelM::default()))),
+        CommandSpec::new("labelstyle", "Label Font and Height", run_labelstyle).params(
+            "{handles?: [hex] (line labels and survey points; default the selection), font?: font file or name (a text style for it is made or reused), \
+             style?: text style name, height?: plotted text height in inches} → {changed, style}: the font and size of the labels' text; \
+             new labels use them too",
         ),
         CommandSpec::new("linelabel.update", "Update Line Labels", run_update)
             .params("{decimals?} → {updated, removed}: moves and rewrites every line label after its object changed; removes labels whose object is gone"),
@@ -166,7 +178,7 @@ pub fn label_text(seg: &Seg, decimals: usize) -> (String, String) {
 /// The label block (attribute definitions only; annotative, sized on paper).
 fn prepare(s: &mut Session) -> Result<String> {
     ensure_layer(s, LAYER, LAYER_ACI)?;
-    let style = s.doc()?.header.str("TEXTSTYLE", "Standard");
+    let style = label_style(s.doc()?);
     let d = s.doc_mut()?;
     if d.block(BLOCK).is_none() {
         let mut b = Block::new(BLOCK);
@@ -188,6 +200,22 @@ fn prepare(s: &mut Session) -> Result<String> {
         d.blocks.insert(BLOCK.into(), Arc::new(b));
     }
     Ok(style)
+}
+
+/// The text style new labels use: the one chosen with LABELSTYLE, else the current one.
+fn label_style(d: &cadcraft_doc::Drawing) -> String {
+    let chosen = d.header.str(STYLE_VAR, "");
+    if !chosen.is_empty() && d.text_styles.iter().any(|t| t.name.eq_ignore_ascii_case(&chosen)) {
+        chosen
+    } else {
+        d.header.str("TEXTSTYLE", "Standard")
+    }
+}
+
+/// The plotted height new labels use (inches).
+fn label_height(d: &cadcraft_doc::Drawing) -> f64 {
+    let h = d.header.f64(HEIGHT_VAR, PAPER_HEIGHT);
+    if h.is_finite() && h > 0.0 { h } else { PAPER_HEIGHT }
 }
 
 fn text(at: Vec3, rotation: f64, value: &str, style: &str, valign: VAlign) -> Text {
@@ -220,7 +248,7 @@ fn attrib(tag: &str, text: Text, invisible: bool, prompt: &str) -> Attrib {
 
 /// The label reference for segment `index` of object `src`: at the segment's middle, turned to
 /// read left to right (or bottom to top).
-fn label_insert(seg: &Seg, src: Handle, index: usize, decimals: usize, style: &str) -> Insert {
+fn label_insert(seg: &Seg, src: Handle, index: usize, decimals: usize, style: &str, height: f64) -> Insert {
     let (at, mut angle) = seg.anchor();
     if angle > PI / 2.0 + 1e-9 || angle <= -PI / 2.0 + 1e-9 {
         angle += PI;
@@ -229,6 +257,7 @@ fn label_insert(seg: &Seg, src: Handle, index: usize, decimals: usize, style: &s
     let (sin, cos) = angle.sin_cos();
     let place = |dy: f64| (at + Vec2::new(-sin * dy, cos * dy)).to3(0.0);
     let (above, below) = label_text(seg, decimals);
+    let text = |at, angle, value: &str, style, valign| Text { height, ..text(at, angle, value, style, valign) };
     let attribs = vec![
         attrib(TAG_ABOVE, text(place(GAP), angle, &above, style, VAlign::Bottom), false, ""),
         attrib(TAG_BELOW, text(place(-GAP), angle, &below, style, VAlign::Top), false, ""),
@@ -248,12 +277,60 @@ fn decimals(p: &Value) -> usize {
     p.get("decimals").and_then(Value::as_u64).map_or(2, |d| d.min(6) as usize)
 }
 
-fn labels_of(d: &Drawing, src: &[Handle]) -> Vec<Handle> {
-    d.model
+/// Label segments `items` (index, segment) of `src`, replacing the labels those segments had
+/// (or every label of `src` when `whole`). Returns the number of labels added.
+fn add_labels(s: &mut Session, src: Handle, items: &[(usize, Seg)], whole: bool, dec: usize) -> Result<usize> {
+    let style = prepare(s)?;
+    let old: Vec<Handle> = s
+        .doc()?
+        .model
         .iter()
-        .filter(|e| matches!(&e.kind, EntityKind::Insert(i) if is_label(i) && source_of(i).is_some_and(|(h, _)| src.contains(&h))))
+        .filter(|e| {
+            matches!(&e.kind, EntityKind::Insert(i) if is_label(i)
+                && source_of(i).is_some_and(|(h, n)| h == src && (whole || items.iter().any(|(k, _)| *k == n))))
+        })
         .map(|e| e.handle)
-        .collect()
+        .collect();
+    for h in old {
+        s.doc_mut()?.remove_entity(h);
+    }
+    let scales = all_scales(s.doc()?);
+    let height = label_height(s.doc()?);
+    let saved = s.doc()?.header.str("CLAYER", "0");
+    s.doc_mut()?.header.set_str("CLAYER", LAYER);
+    let mut n = 0;
+    let mut result = Ok(());
+    for (i, seg) in items {
+        let added = s.add_entity(EntityKind::Insert(label_insert(seg, src, *i, dec, &style, height))).and_then(|h| {
+            let sc = scales.clone();
+            s.doc_mut()?.modify_entity(h, |e| e.common.anno_scales = sc).map_err(Into::into)
+        });
+        if let Err(e) = added {
+            result = Err(e);
+            break;
+        }
+        n += 1;
+    }
+    s.doc_mut()?.header.set_str("CLAYER", &saved);
+    result.map(|()| n)
+}
+
+/// The segment of `segs` nearest `p`.
+fn nearest_segment(segs: &[Seg], p: Vec2) -> usize {
+    let dist = |seg: &Seg| match *seg {
+        Seg::Line { a, b } => {
+            let d = b - a;
+            let t = ((p - a).dot(d) / d.dot(d).max(1e-300)).clamp(0.0, 1.0);
+            (a + d * t - p).len()
+        }
+        Seg::Arc { a, b, center, radius, delta, ccw } => {
+            let start = (a.y - center.y).atan2(a.x - center.x);
+            let at = (p.y - center.y).atan2(p.x - center.x);
+            let along = if ccw { (at - start).rem_euclid(TAU) } else { (start - at).rem_euclid(TAU) };
+            if along <= delta { ((p - center).len() - radius).abs() } else { (p - a).len().min((p - b).len()) }
+        }
+    };
+    segs.iter().enumerate().min_by(|x, y| dist(x.1).total_cmp(&dist(y.1))).map_or(0, |(i, _)| i)
 }
 
 fn run_linelabel(s: &mut Session, p: &Value) -> Result<Value> {
@@ -281,38 +358,91 @@ fn run_linelabel(s: &mut Session, p: &Value) -> Result<Value> {
     if todo.is_empty() {
         return Err(bad(ID, "nothing to label: choose lines, arcs or polylines"));
     }
-    let style = prepare(s)?;
-    // A new label replaces the object's old ones.
-    let old = labels_of(s.doc()?, &todo.iter().map(|t| t.0).collect::<Vec<_>>());
-    for h in old {
-        s.doc_mut()?.remove_entity(h);
-    }
-    let scales = all_scales(s.doc()?);
-    let saved = s.doc()?.header.str("CLAYER", "0");
-    s.doc_mut()?.header.set_str("CLAYER", LAYER);
     let mut n = 0;
-    let mut result = Ok(());
-    'outer: for (src, segs) in &todo {
-        for (i, seg) in segs.iter().enumerate() {
-            match s.add_entity(EntityKind::Insert(label_insert(seg, *src, i, dec, &style))) {
-                Ok(h) => {
-                    let sc = scales.clone();
-                    if let Err(e) = s.doc_mut().and_then(|d| d.modify_entity(h, |e| e.common.anno_scales = sc).map_err(Into::into)) {
-                        result = Err(e);
-                        break 'outer;
+    for (src, segs) in &todo {
+        let items: Vec<(usize, Seg)> = segs.iter().copied().enumerate().collect();
+        n += add_labels(s, *src, &items, true, dec)?;
+    }
+    Ok(json!({ "labels": n, "objects": todo.len(), "skipped": skipped }))
+}
+
+/// LINELABEL typed or from the toolbar: the objects already selected are labelled at once, then
+/// each line, arc or polyline segment as it is picked (Whole: every segment of a picked polyline),
+/// until Enter.
+#[derive(Default)]
+struct LabelM {
+    whole: bool,
+    added: usize,
+}
+
+impl Interactive for LabelM {
+    fn name(&self) -> &'static str {
+        "LINELABEL"
+    }
+    fn begin(&mut self, s: &mut Session) -> Result<Step> {
+        if s.doc().is_ok_and(|d| d.current_anno_scale().factor() <= 1.0) {
+            s.echo("The drawing scale is 1:1, so labels draw at their plotted size (tiny in feet). Choose a drawing scale such as 1:40 (1\" = 40') in the status bar.");
+        }
+        let sel = s.selection();
+        if !sel.is_empty()
+            && let Ok(v) = run_linelabel(s, &json!({ "handles": sel.iter().map(|h| h.hex()).collect::<Vec<_>>() }))
+        {
+            self.added += v.get("labels").and_then(Value::as_u64).unwrap_or(0) as usize;
+            s.echo(format!("Labelled the {} selected object(s).", v.get("objects").and_then(Value::as_u64).unwrap_or(0)));
+        }
+        Ok(Step::Continue)
+    }
+    fn prompt(&self, _s: &Session) -> Prompt {
+        let msg = if self.whole {
+            "Select line, arc or polyline to label (whole polyline)"
+        } else {
+            "Select line, arc or polyline segment to label"
+        };
+        Prompt::new(msg, Accept::POINT).kw(&[if self.whole { "Segment" } else { "Whole" }])
+    }
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Point(p) => {
+                let picked = pick_at(s, p).and_then(|h| s.doc().ok()?.entity(h).map(|e| (h, segments(e))));
+                match picked {
+                    Some((h, segs)) if !segs.is_empty() => {
+                        let items: Vec<(usize, Seg)> = if self.whole || segs.len() == 1 {
+                            segs.iter().copied().enumerate().collect()
+                        } else {
+                            let k = nearest_segment(&segs, p);
+                            vec![(k, segs[k])]
+                        };
+                        let n = add_labels(s, h, &items, self.whole, 2)?;
+                        self.added += n;
+                        if let [(_, seg)] = items.as_slice() {
+                            let (a, b) = label_text(seg, 2);
+                            s.echo(format!("{a}  {b}"));
+                        } else {
+                            s.echo(format!("Labelled {n} segment(s)."));
+                        }
                     }
-                    n += 1;
+                    Some(_) => s.echo("That is not a line, arc or polyline."),
+                    None => s.echo("Nothing there: pick on a line, arc or polyline."),
                 }
-                Err(e) => {
-                    result = Err(e);
-                    break 'outer;
-                }
+                Ok(Step::Continue)
             }
+            Input::Keyword(k) => {
+                let k = k.to_ascii_lowercase();
+                if "whole".starts_with(&k) {
+                    self.whole = true;
+                } else if "segment".starts_with(&k) {
+                    self.whole = false;
+                }
+                Ok(Step::Continue)
+            }
+            // Esc ends like Enter: the labels placed so far stay.
+            Input::Enter | Input::Cancel => {
+                s.echo(format!("{} label(s) added.", self.added));
+                Ok(Step::Done)
+            }
+            _ => Ok(Step::Continue),
         }
     }
-    s.doc_mut()?.header.set_str("CLAYER", &saved);
-    result?;
-    Ok(json!({ "labels": n, "objects": todo.len(), "skipped": skipped }))
 }
 
 fn run_update(s: &mut Session, p: &Value) -> Result<Value> {
@@ -330,7 +460,7 @@ fn run_update(s: &mut Session, p: &Value) -> Result<Value> {
             match seg {
                 Some((h, n, seg)) => {
                     let style = i.attribs.first().map_or(style.as_str(), |a| a.text.style.as_str());
-                    let new = label_insert(&seg, h, n, dec, style);
+                    let new = label_insert(&seg, h, n, dec, style, PAPER_HEIGHT);
                     if new.insert != i.insert || new.rotation != i.rotation || new.attribs.iter().zip(&i.attribs).any(|(x, y)| x.text.value != y.text.value) {
                         changes.push((e.handle, Some(new)));
                     }
@@ -369,6 +499,91 @@ fn run_update(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     Ok(json!({ "updated": updated, "removed": removed }))
+}
+
+/// The text style for `font`: an existing style using exactly that font, else a new one named
+/// `LABEL-<font>`.
+fn style_for_font(s: &mut Session, font: &str) -> Result<String> {
+    let font = font.trim();
+    if font.is_empty() || font.len() > 255 {
+        return Err(bad("labelstyle", "`font` must be a font file or name"));
+    }
+    if let Some(t) = s.doc()?.text_styles.iter().find(|t| t.font.eq_ignore_ascii_case(font) && t.big_font.is_empty() && !t.vertical) {
+        return Ok(t.name.clone());
+    }
+    let stem = std::path::Path::new(font).file_stem().map_or_else(|| font.to_string(), |f| f.to_string_lossy().to_string());
+    let name: String = format!("LABEL-{stem}").chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).take(60).collect();
+    s.execute("style", &json!({ "name": name, "font": font }))?;
+    Ok(name)
+}
+
+/// Whether `i` carries labels LABELSTYLE changes: a line label or a survey point.
+pub fn is_labelled(i: &Insert) -> bool {
+    is_label(i) || super::points::is_survey_insert(i)
+}
+
+fn run_labelstyle(s: &mut Session, p: &Value) -> Result<Value> {
+    let handles: Vec<Handle> = match p.get("handles").and_then(Value::as_array) {
+        Some(a) => a.iter().filter_map(|v| v.as_str().and_then(Handle::parse_hex)).collect(),
+        None => s.selection(),
+    };
+    let height = match p.get("height") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_f64().filter(|h| h.is_finite() && *h > 0.0 && *h <= 10.0).ok_or_else(|| bad("labelstyle", "`height` must be a number of inches, over 0"))?),
+    };
+    let style = match (p.get("font").and_then(Value::as_str), p.get("style").and_then(Value::as_str)) {
+        (Some(f), _) => Some(style_for_font(s, f)?),
+        (None, Some(st)) => {
+            let st = st.trim();
+            match s.doc()?.text_styles.iter().find(|t| t.name.eq_ignore_ascii_case(st)) {
+                Some(t) => Some(t.name.clone()),
+                None => return Err(bad("labelstyle", format!("no text style {st}"))),
+            }
+        }
+        (None, None) => None,
+    };
+    if style.is_none() && height.is_none() {
+        return Err(bad("labelstyle", "give `font`, `style` or `height`"));
+    }
+    let targets: Vec<Handle> = {
+        let d = s.doc()?;
+        handles.into_iter().filter(|h| matches!(d.entity(*h).map(|e| &e.kind), Some(EntityKind::Insert(i)) if is_labelled(i))).collect()
+    };
+    let d = s.doc_mut()?;
+    if let Some(st) = &style {
+        d.header.set_str(STYLE_VAR, st);
+    }
+    if let Some(h) = height {
+        d.header.set_f64(HEIGHT_VAR, h);
+    }
+    for h in &targets {
+        d.modify_entity(*h, |e| {
+            let EntityKind::Insert(i) = &mut e.kind else { return };
+            let o = i.insert;
+            for a in &mut i.attribs {
+                if let Some(st) = &style {
+                    a.text.style = st.clone();
+                }
+                if let Some(nh) = height
+                    && a.text.height > 0.0
+                {
+                    // Survey point labels sit off the point by multiples of their height: keep the layout.
+                    let k = nh / a.text.height;
+                    if !is_label_tag(&a.tag) {
+                        a.text.insert = o + (a.text.insert - o) * k;
+                        a.text.align_pt = a.text.align_pt.map(|q| o + (q - o) * k);
+                    }
+                    a.text.height = nh;
+                }
+            }
+        })?;
+    }
+    Ok(json!({ "changed": targets.len(), "style": style }))
+}
+
+/// The tags of a line label (placed against the line, not off a point).
+fn is_label_tag(tag: &str) -> bool {
+    [TAG_ABOVE, TAG_BELOW, TAG_SRC].iter().any(|t| tag.eq_ignore_ascii_case(t))
 }
 
 #[cfg(test)]

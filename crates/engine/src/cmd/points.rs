@@ -411,7 +411,7 @@ pub struct SurveyPoint {
 
 /// Whether `i` is a survey point: a reference with a point-number attribute (whatever block it
 /// is drawn with now), or one of the survey point blocks.
-fn is_survey_insert(i: &Insert) -> bool {
+pub(crate) fn is_survey_insert(i: &Insert) -> bool {
     i.attribs.iter().any(|a| a.tag.eq_ignore_ascii_case(TAG_NUMBER)) || i.block.eq_ignore_ascii_case(BLOCK) || i.block.eq_ignore_ascii_case(OLD_BLOCK)
 }
 

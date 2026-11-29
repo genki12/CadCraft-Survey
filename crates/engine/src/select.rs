@@ -141,6 +141,23 @@ fn in_text(d: &Drawing, e: &Entity, p: Vec2) -> bool {
         EntityKind::MLeader(m) => {
             m.text.as_ref().is_some_and(|t| in_box(cadcraft_render::layout_mtext_entity(d, t).strokes.into_iter().flatten(), t.rotation, p))
         }
+        // A block reference is picked on its attributes' text too (as AutoCAD does), measured as it
+        // draws: an annotative one at the view's annotation scale (survey labels are only text).
+        EntityKind::Insert(_) => {
+            let scaled = match d.anno_draw(e) {
+                cadcraft_doc::AnnoDraw::Scaled(f) => cadcraft_doc::anno_scaled(e, f),
+                cadcraft_doc::AnnoDraw::Hidden => return false,
+                cadcraft_doc::AnnoDraw::Plain => e.clone(),
+            };
+            let EntityKind::Insert(i) = &scaled.kind else { return false };
+            i.attribs.iter().filter(|a| !a.invisible && a.multiline.is_none()).any(|a| {
+                // Already at the view's scale: not annotative again.
+                let mut common = e.common.clone();
+                common.anno_scales.clear();
+                let t = Entity { handle: e.handle, common, kind: EntityKind::Text(a.text.clone()) };
+                entity_bounds(d, &t, 0).contains(p)
+            })
+        }
         _ => false,
     }
 }
