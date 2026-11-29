@@ -46,8 +46,7 @@ hatches, text, layouts, plotting, DXF and DWG), so the drawing can be finished i
 | **Point blocks** | Each point is a block with number, elevation and description attributes on their own layers (PNTS, PNT-NO, PNT-ELEV, PNT-DESC). The markers are X, circle, square and triangle, or any block in the drawing. The blocks are annotative: change the drawing scale (1" = 20', 40', 100'…) and the markers and labels resize while staying on their point. |
 | **Point List** | A table of every point: number, northing, easting, elevation, description, layer, block, latitude and longitude. Sort any column, and filter with text, `>40`, `<=45.5` or ranges like `100..200`. Selecting rows selects the points in the drawing. Zoom to them, change their layer or block, or export them. |
 | **Line and curve labels** | Choose Survey ▸ Annotate ▸ Label Lines and Arcs (or the toolbar button), then click each line, arc or polyline segment; each one is labelled as you click it (type W to label a whole polyline). Lines and straight segments get the grid bearing above and the distance below. Arcs and curved segments get radius and length above, and delta, chord bearing and chord below. Labels are annotative like the points, and they follow their linework: move or stretch a line and its label updates; erase it and the label goes too. |
-| **Fonts and text formatting** | Liberation Sans, Serif and Mono are built in (spaced like Arial, Times New Roman and Courier New), so the browser version has real fonts, and drawings that name Arial, Times or Courier keep their spacing where those fonts are missing. Select any text, label or point and Properties offers Font, Bold, Italic and Underline (plus plotted text height for labels and points); with nothing selected, Text font sets the font for new text. |
-| **CSV export** | All points or only the selected ones, as PNEZD or point/lat/long/elevation/description. |
+| **Fonts and text formatting** | 34 fonts are built in, so the browser version has real choices: Liberation Sans, Serif and Mono (spaced like Arial, Times New Roman and Courier New), Carlito and Caladea (spaced like Calibri and Cambria), PT Sans Narrow for tight labels, B612 (technical), Architects Daughter (hand lettering), DejaVu (wide symbol coverage) and Noto Sans, most with bold and italic. Drawings that name Arial, Times, Courier, Calibri, Cambria, Arial Narrow or Verdana are drawn with a built-in stand-in where those fonts are missing. Select any text, label or point and Properties offers Font, Bold, Italic and Underline (plus plotted text height for labels and points); with nothing selected, Text font sets the font for new text. |
 | **Survey menu** | Every survey tool is in one menu: State Plane (zone, go to coordinates), Survey Data (import, export, list and create points, KMZ), Annotate (line labels; bold, italic, underline) and Aerial Image (live background, place an image). |
 | **KMZ for Google Earth** | Points, linework, or both, for everything or only the selection. Clicking a point shows its number, northing, easting and description. Lines, polylines, arcs, circles and splines keep their CAD colours, in one folder per layer. Layers that are turned off are left out. |
 
@@ -139,9 +138,11 @@ Aerial imagery comes from [Esri World Imagery](https://www.arcgis.com/home/item.
 [USGS NAIP](https://www.usgs.gov/centers/eros/science/usgs-eros-archive-aerial-photography-national-agriculture-imagery-program-naip)
 (public domain). It is fetched live and is not part of this repository.
 
-The built-in [Liberation fonts](https://github.com/liberationfonts/liberation-fonts) (Red Hat, Inc.;
-digitized data Google) are used under the SIL Open Font License 1.1, included as
-[crates/fonts/bundled/OFL.txt](crates/fonts/bundled/OFL.txt).
+The built-in fonts are open-licence fonts used under their own licences, which are included in
+[crates/fonts/bundled/licenses](crates/fonts/bundled/licenses): Liberation (Red Hat), Carlito,
+Caladea, PT Sans Narrow (ParaType), B612, Architects Daughter (Kimberly Geswein) and Noto Sans
+(Google) under the SIL Open Font License 1.1, and DejaVu under the Bitstream Vera license. See
+[ATTRIBUTION.md](ATTRIBUTION.md) for each file.
 
 ## License
 

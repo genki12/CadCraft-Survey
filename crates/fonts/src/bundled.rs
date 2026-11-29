@@ -1,4 +1,6 @@
-//! Fonts built into CADCraft Survey: the Liberation families (SIL OFL 1.1, `bundled/OFL.txt`).
+//! Fonts built into CADCraft Survey (licences in `bundled/licenses/`): Liberation Sans, Serif and
+//! Mono, Carlito and Caladea, PT Sans Narrow, B612, Architects Daughter and Noto Sans (SIL OFL
+//! 1.1), and DejaVu Sans, Serif and Sans Mono (Bitstream Vera licence).
 //!
 //! The web build has no system fonts, so without these its only text font was the built-in
 //! stroke font. Liberation Sans, Serif and Mono have the same character widths as Arial, Times
@@ -29,8 +31,34 @@ pub static BUNDLED: &[BundledFont] = &[
     font!("LiberationSans-BoldItalic.ttf", "Liberation Sans Bold Italic"),
     font!("LiberationSerif-Regular.ttf", "Liberation Serif (Times New Roman)"),
     font!("LiberationSerif-Bold.ttf", "Liberation Serif Bold"),
+    font!("LiberationSerif-Italic.ttf", "Liberation Serif Italic"),
+    font!("LiberationSerif-BoldItalic.ttf", "Liberation Serif Bold Italic"),
     font!("LiberationMono-Regular.ttf", "Liberation Mono (Courier New)"),
     font!("LiberationMono-Bold.ttf", "Liberation Mono Bold"),
+    font!("LiberationMono-Italic.ttf", "Liberation Mono Italic"),
+    font!("LiberationMono-BoldItalic.ttf", "Liberation Mono Bold Italic"),
+    font!("Carlito-Regular.ttf", "Carlito (Calibri)"),
+    font!("Carlito-Bold.ttf", "Carlito Bold (Calibri Bold)"),
+    font!("Carlito-Italic.ttf", "Carlito Italic"),
+    font!("Carlito-BoldItalic.ttf", "Carlito Bold Italic"),
+    font!("Caladea-Regular.ttf", "Caladea (Cambria)"),
+    font!("Caladea-Bold.ttf", "Caladea Bold (Cambria Bold)"),
+    font!("Caladea-Italic.ttf", "Caladea Italic"),
+    font!("Caladea-BoldItalic.ttf", "Caladea Bold Italic"),
+    font!("PTSansNarrow-Regular.ttf", "PT Sans Narrow (narrow labels)"),
+    font!("PTSansNarrow-Bold.ttf", "PT Sans Narrow Bold"),
+    font!("B612-Regular.ttf", "B612 (technical)"),
+    font!("B612-Bold.ttf", "B612 Bold"),
+    font!("ArchitectsDaughter-Regular.ttf", "Architects Daughter (hand lettering)"),
+    font!("DejaVuSans.ttf", "DejaVu Sans (symbols: \u{b1} \u{bd} \u{3a9})"),
+    font!("DejaVuSans-Bold.ttf", "DejaVu Sans Bold"),
+    font!("DejaVuSerif.ttf", "DejaVu Serif"),
+    font!("DejaVuSerif-Bold.ttf", "DejaVu Serif Bold"),
+    font!("DejaVuSansMono.ttf", "DejaVu Sans Mono"),
+    font!("NotoSans-Regular.ttf", "Noto Sans"),
+    font!("NotoSans-Bold.ttf", "Noto Sans Bold"),
+    font!("NotoSans-Italic.ttf", "Noto Sans Italic"),
+    font!("NotoSans-BoldItalic.ttf", "Noto Sans Bold Italic"),
 ];
 
 impl BundledFont {
@@ -58,6 +86,22 @@ pub fn alias(key: &str) -> Option<&'static str> {
         "timesbd" | "timesnewromanbold" => "liberationserif-bold",
         "cour" | "courier" | "couriernew" | "cousine" | "liberationmono" => "liberationmono-regular",
         "courbd" | "couriernewbold" => "liberationmono-bold",
+        "couri" | "couriernewitalic" => "liberationmono-italic",
+        "courbi" | "couriernewbolditalic" => "liberationmono-bolditalic",
+        "timesi" | "timesnewromanitalic" => "liberationserif-italic",
+        "timesbi" | "timesnewromanbolditalic" => "liberationserif-bolditalic",
+        "calibri" | "calibriregular" => "carlito-regular",
+        "calibrib" | "calibribold" => "carlito-bold",
+        "calibrii" | "calibriitalic" => "carlito-italic",
+        "calibriz" | "calibribolditalic" => "carlito-bolditalic",
+        "cambria" | "cambriaregular" => "caladea-regular",
+        "cambriab" | "cambriabold" => "caladea-bold",
+        "cambriai" | "cambriaitalic" => "caladea-italic",
+        "cambriaz" | "cambriabolditalic" => "caladea-bolditalic",
+        "arialn" | "arialnarrow" | "arialnarrowregular" => "ptsansnarrow-regular",
+        "arialnb" | "arialnarrowbold" => "ptsansnarrow-bold",
+        "verdana" | "tahoma" | "dejavusans" => "dejavusans",
+        "verdanab" | "tahomabd" => "dejavusans-bold",
         _ => return None,
     })
 }
@@ -71,6 +115,7 @@ pub fn font_style(font: &str) -> (bool, bool) {
 
 /// Windows short names whose bold/italic files add `bd`/`i`/`bi`.
 const SHORT: [&str; 4] = ["arial", "times", "cour", "georgia"];
+// (Calibri and Cambria use b/i/z; their names are handled by [`alias`].)
 
 /// A font file name's family part and whether it names a bold / italic face.
 fn split_style(font: &str) -> (String, bool, bool) {
@@ -108,6 +153,10 @@ pub fn variant(font: &str, bold: bool, italic: bool) -> Option<String> {
         (false, false) => "Regular",
     };
     let mut candidates = vec![format!("{base}-{hyphen}.{ext}")];
+    // DejaVu-style names: italics are "Oblique".
+    if italic {
+        candidates.push(format!("{base}-{}.{ext}", if bold { "BoldOblique" } else { "Oblique" }));
+    }
     if SHORT.iter().any(|s| s.eq_ignore_ascii_case(&base)) {
         let short = match (bold, italic) {
             (true, true) => "bi",
@@ -120,7 +169,14 @@ pub fn variant(font: &str, bold: bool, italic: bool) -> Option<String> {
     if !bold && !italic {
         candidates.push(format!("{base}.{ext}"));
     }
-    candidates.into_iter().find(|c| crate::ttf::find(c).is_some())
+    // Only real files: a built-in one, an installed one, or a common font's built-in twin (font
+    // lookup itself also accepts near names, like `DejaVuSans-Regular` for `DejaVuSans.ttf`).
+    let installed = crate::ttf::installed();
+    let real = |c: &str| {
+        let stem = c.rsplit_once('.').map_or(c, |(s, _)| s).to_ascii_lowercase();
+        by_stem(&stem).is_some() || installed.iter().any(|f| f.name.eq_ignore_ascii_case(c)) || alias(&stem).is_some()
+    };
+    candidates.into_iter().find(|c| real(c))
 }
 
 #[cfg(test)]
@@ -147,6 +203,9 @@ mod tests {
         assert_eq!(variant("LiberationSans-Bold.ttf", true, true).as_deref(), Some("LiberationSans-BoldItalic.ttf"));
         assert_eq!(variant("LiberationSans-BoldItalic.ttf", false, false).as_deref(), Some("LiberationSans-Regular.ttf"));
         assert_eq!(variant("arial.ttf", true, false).as_deref(), Some("arialbd.ttf"), "Arial or its twin");
+        assert_eq!(variant("DejaVuSans.ttf", true, false).as_deref(), Some("DejaVuSans-Bold.ttf"));
+        assert_eq!(variant("DejaVuSans-Bold.ttf", false, false).as_deref(), Some("DejaVuSans.ttf"));
+        assert_eq!(variant("Carlito-Regular.ttf", true, true).as_deref(), Some("Carlito-BoldItalic.ttf"));
         assert_eq!(variant("txt.shx", true, false), None);
         assert_eq!(variant(crate::BUILTIN_FONT, false, true), None);
     }
@@ -157,7 +216,9 @@ mod tests {
         assert_eq!(alias("Times New Roman"), Some("liberationserif-regular"));
         assert_eq!(alias("courbd"), Some("liberationmono-bold"));
         assert_eq!(alias("romans"), None);
-        for a in ["arial", "arialbd", "ariali", "arialbi", "times", "timesbd", "cour", "courbd"] {
+        assert_eq!(alias("calibri"), Some("carlito-regular"));
+        assert_eq!(alias("CAMBRIAZ"), Some("caladea-bolditalic"));
+        for a in ["arial", "arialbd", "ariali", "arialbi", "times", "timesbd", "timesi", "timesbi", "cour", "courbd", "couri", "courbi", "calibri", "calibrib", "calibrii", "calibriz", "cambria", "cambriab", "cambriai", "cambriaz", "arialn", "arialnb", "verdana", "verdanab"] {
             assert!(alias(a).and_then(by_stem).is_some(), "{a}");
         }
     }
