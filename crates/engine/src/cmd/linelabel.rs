@@ -446,59 +446,95 @@ impl Interactive for LabelM {
 }
 
 fn run_update(s: &mut Session, p: &Value) -> Result<Value> {
-    let dec = decimals(p);
-    let style = s.doc()?.header.str("TEXTSTYLE", "Standard");
+    let dec = p.get("decimals").is_some().then(|| decimals(p));
+    let (updated, removed) = refresh(s.doc_mut()?, dec, |_| true);
+    Ok(json!({ "updated": updated, "removed": removed }))
+}
+
+/// The decimals a label was made with: the digits after the point of the first number in its
+/// text (bearings have none), 2 when there is none.
+fn decimals_of(i: &Insert) -> usize {
+    i.attribs
+        .iter()
+        .filter(|a| !a.tag.eq_ignore_ascii_case(TAG_SRC))
+        .find_map(|a| {
+            let v = &a.text.value;
+            let dot = v.char_indices().find(|&(k, c)| c == '.' && v[..k].ends_with(|c: char| c.is_ascii_digit()))?.0;
+            Some(v[dot + 1..].chars().take_while(char::is_ascii_digit).count())
+        })
+        .unwrap_or(2)
+}
+
+/// Bring the labels whose object `follow(handle)` says to check up to date: re-place and rewrite
+/// them on their segment, or remove them when the object (or the segment) is gone. `dec` forces
+/// the decimals; otherwise each label keeps its own. Returns (updated, removed).
+fn refresh(d: &mut cadcraft_doc::Drawing, dec: Option<usize>, follow: impl Fn(Handle) -> bool) -> (usize, usize) {
+    let style = d.header.str("TEXTSTYLE", "Standard");
     let mut changes: Vec<(Handle, Option<Insert>)> = Vec::new();
-    {
-        let d = s.doc()?;
-        for e in d.model.iter() {
-            let EntityKind::Insert(i) = &e.kind else { continue };
-            if !is_label(i) {
-                continue;
-            }
-            let seg = source_of(i).and_then(|(h, n)| d.entity(h).and_then(|src| segments(src).get(n).copied()).map(|seg| (h, n, seg)));
-            match seg {
-                Some((h, n, seg)) => {
-                    let style = i.attribs.first().map_or(style.as_str(), |a| a.text.style.as_str());
-                    let new = label_insert(&seg, h, n, dec, style, PAPER_HEIGHT);
-                    if new.insert != i.insert || new.rotation != i.rotation || new.attribs.iter().zip(&i.attribs).any(|(x, y)| x.text.value != y.text.value) {
-                        changes.push((e.handle, Some(new)));
-                    }
+    for e in d.model.iter() {
+        let EntityKind::Insert(i) = &e.kind else { continue };
+        let Some((h, n)) = source_of(i).filter(|(h, _)| is_label(i) && follow(*h)) else { continue };
+        match d.entity(h).and_then(|src| segments(src).get(n).copied()) {
+            Some(seg) => {
+                let style = i.attribs.first().map_or(style.as_str(), |a| a.text.style.as_str());
+                let new = label_insert(&seg, h, n, dec.unwrap_or_else(|| decimals_of(i)), style, PAPER_HEIGHT);
+                if new.insert != i.insert || new.rotation != i.rotation || new.attribs.iter().zip(&i.attribs).any(|(x, y)| x.text.value != y.text.value) {
+                    changes.push((e.handle, Some(new)));
                 }
-                None => changes.push((e.handle, None)),
             }
+            None => changes.push((e.handle, None)),
         }
     }
     let (mut updated, mut removed) = (0, 0);
-    let d = s.doc_mut()?;
     for (h, new) in changes {
-        match new {
-            Some(new) => {
-                d.modify_entity(h, |e| {
-                    if let EntityKind::Insert(i) = &mut e.kind {
-                        // Keep the layers and props the user gave the label's text.
-                        let props: Vec<_> = i.attribs.iter().map(|a| (a.tag.clone(), a.props.clone(), a.text.height)).collect();
-                        let mut new = new;
-                        for a in &mut new.attribs {
-                            if let Some((_, pr, ht)) = props.iter().find(|(t, _, _)| t.eq_ignore_ascii_case(&a.tag)) {
-                                a.props = pr.clone();
-                                a.text.height = *ht;
-                            }
-                        }
-                        i.insert = new.insert;
-                        i.rotation = new.rotation;
-                        i.attribs = new.attribs;
+        let Some(new) = new else {
+            d.remove_entity(h);
+            removed += 1;
+            continue;
+        };
+        let _ = d.modify_entity(h, |e| {
+            if let EntityKind::Insert(i) = &mut e.kind {
+                // Keep the layers, props and height the user gave the label's text.
+                let props: Vec<_> = i.attribs.iter().map(|a| (a.tag.clone(), a.props.clone(), a.text.height)).collect();
+                let mut new = new;
+                for a in &mut new.attribs {
+                    if let Some((_, pr, ht)) = props.iter().find(|(t, _, _)| t.eq_ignore_ascii_case(&a.tag)) {
+                        a.props = pr.clone();
+                        a.text.height = *ht;
                     }
-                })?;
-                updated += 1;
+                }
+                i.insert = new.insert;
+                i.rotation = new.rotation;
+                i.attribs = new.attribs;
             }
-            None => {
-                d.remove_entity(h);
-                removed += 1;
-            }
-        }
+        });
+        updated += 1;
     }
-    Ok(json!({ "updated": updated, "removed": removed }))
+    (updated, removed)
+}
+
+/// The post-command pass: labels follow the objects they label. A label whose object a command
+/// erased is removed with it; one whose object changed is re-placed and rewritten. Returns the
+/// number of labels touched.
+pub fn follow_edits(after: &mut Arc<cadcraft_doc::Drawing>, before: &cadcraft_doc::Drawing) -> usize {
+    let changed = |h: Handle| match (before.entity(h), after.entity(h)) {
+        (Some(b), Some(a)) => !Arc::ptr_eq(a, b) && a != b,
+        (None, None) => false,
+        _ => true,
+    };
+    let stale: std::collections::HashSet<Handle> = after
+        .model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EntityKind::Insert(i) if is_label(i) => source_of(i).map(|(h, _)| h).filter(|h| changed(*h)),
+            _ => None,
+        })
+        .collect();
+    if stale.is_empty() {
+        return 0;
+    }
+    let (u, r) = refresh(Arc::make_mut(after), None, |h| stale.contains(&h));
+    u + r
 }
 
 /// The text style for `font`: an existing style using exactly that font, else a new one named

@@ -5,7 +5,7 @@
 use cadcraft_engine::Session;
 use cadcraft_engine::cmd::file::{IoHooks, base64_encode, set_image_decoder, set_io};
 use cadcraft_engine::doc::{EntityKind, Raster};
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn hooks() {
     set_io(IoHooks {
@@ -427,4 +427,46 @@ fn a_label_is_picked_by_clicking_its_text() {
     assert_eq!(picked.len(), 1, "{r}");
     let h = cadcraft_engine::doc::Handle::parse_hex(picked[0].as_str().unwrap()).unwrap();
     assert!(matches!(&s.doc().unwrap().entity(h).unwrap().kind, EntityKind::Insert(i) if i.block == "SEG_LABEL"));
+}
+
+#[test]
+fn line_labels_follow_their_lines_through_commands() {
+    let mut s = Session::new();
+    s.execute("setvar", &json!({ "name": "OSMODE", "value": 0 })).unwrap();
+    let mut line = |p: Value| {
+        s.execute("line", &json!({ "points": p })).unwrap();
+        s.doc().unwrap().model.last().unwrap().handle.hex()
+    };
+    let a = line(json!([[0, 0], [100, 0]]));
+    let b = line(json!([[0, 50], [100, 50]]));
+    s.execute("linelabel", &json!({ "handles": [a, b], "decimals": 3 })).unwrap();
+    let labels = |s: &Session| -> Vec<(String, String, f64)> {
+        s.doc()
+            .unwrap()
+            .model
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EntityKind::Insert(i) if i.block == "SEG_LABEL" => {
+                    let att = |t: &str| i.attribs.iter().find(|x| x.tag == t).map(|x| x.text.value.clone()).unwrap_or_default();
+                    Some((att("SRC"), att("L2"), i.insert.y))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(labels(&s).len(), 2);
+    // Erasing a line takes its label with it; undo brings both back.
+    s.execute("erase", &json!({ "handles": [a] })).unwrap();
+    let left = labels(&s);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].0.starts_with(&b));
+    s.execute("u", &json!({})).unwrap();
+    assert_eq!(labels(&s).len(), 2, "undo restores the label too");
+    // Moving or stretching a line re-places and rewrites its label (keeping its decimals).
+    s.execute("move", &json!({ "handles": [b], "delta": [0, 25] })).unwrap();
+    let lb = labels(&s).into_iter().find(|l| l.0.starts_with(&b)).unwrap();
+    assert!(lb.2 > 74.0, "label moved with the line: {lb:?}");
+    s.execute("properties.set", &json!({ "handles": [b], "end": [150, 75] })).unwrap();
+    let lb = labels(&s).into_iter().find(|l| l.0.starts_with(&b)).unwrap();
+    assert_eq!(lb.1, "150.000'");
 }
