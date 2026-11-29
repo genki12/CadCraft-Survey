@@ -62,6 +62,71 @@ pub fn state(d: &Drawing, h: Handle) -> Option<[bool; 3]> {
     }
 }
 
+/// Rewrite the inline `\f`/`\F` (font) and `\H` (height) codes of mtext contents: `code` gets
+/// the code letter and its body (between the letter and `;`) and returns the replacement code
+/// (without the backslash and `;`), or `None` to drop it. Escaped backslashes (`\\`) and other
+/// codes are kept as they are.
+fn rewrite_codes(contents: &str, mut code: impl FnMut(char, &str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(contents.len());
+    let mut it = contents.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match it.peek().copied() {
+            Some(k @ ('f' | 'F' | 'H')) => {
+                it.next();
+                let body: String = it.by_ref().take_while(|&c| c != ';').collect();
+                if let Some(r) = code(k, &body) {
+                    out.push('\\');
+                    out.push_str(&r);
+                    out.push(';');
+                }
+            }
+            Some(n) => {
+                it.next();
+                out.push('\\');
+                out.push(n);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// Inline font codes made bold / italic as asked (`\fArial|b0|i0;` → `\fArial|b1|i0;`); SHX font
+/// codes (`\F`), which have no bold or italic, are dropped so the style's font shows.
+pub fn mtext_set_font_flags(contents: &str, bold: Option<bool>, italic: Option<bool>) -> String {
+    rewrite_codes(contents, |k, body| match k {
+        'f' => {
+            let mut parts: Vec<String> = body.split('|').map(str::to_string).collect();
+            for (flag, v) in [('b', bold), ('i', italic)] {
+                let Some(v) = v else { continue };
+                let new = format!("{flag}{}", u8::from(v));
+                match parts.iter_mut().skip(1).find(|p| p.starts_with(flag)) {
+                    Some(p) => *p = new,
+                    None => parts.push(new),
+                }
+            }
+            Some(format!("f{}", parts.join("|")))
+        }
+        'F' if bold.is_some() || italic.is_some() => None,
+        _ => Some(format!("{k}{body}")),
+    })
+}
+
+/// Mtext contents without inline font codes, so the text style's font shows.
+pub fn mtext_strip_fonts(contents: &str) -> String {
+    rewrite_codes(contents, |k, body| (k == 'H').then(|| format!("H{body}")))
+}
+
+/// Mtext contents without fixed inline heights (`\H0.12;`), so the text height applies;
+/// relative ones (`\H2x;`) stay.
+pub fn mtext_strip_fixed_heights(contents: &str) -> String {
+    rewrite_codes(contents, |k, body| (k != 'H' || body.ends_with(['x', 'X'])).then(|| format!("{k}{body}")))
+}
+
 fn set_text_underline(v: &str, on: bool) -> String {
     let plain = v.replace("%%u", "").replace("%%U", "");
     if on { format!("%%u{plain}") } else { plain }
@@ -145,6 +210,10 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
                 if let Some(st) = first {
                     t.style = st;
                 }
+                // Inline font codes (common in imported drawings) override the style.
+                if bold.is_some() || italic.is_some() {
+                    t.contents = mtext_set_font_flags(&t.contents, bold, italic);
+                }
                 if let Some(u) = underline {
                     t.contents = set_mtext_underline(&t.contents, u);
                 }
@@ -179,5 +248,17 @@ mod tests {
         assert_eq!(set_mtext_underline("LOT 1", true), "\\LLOT 1\\l");
         assert_eq!(set_mtext_underline("\\LLOT 1\\l", false), "LOT 1");
         assert!(text_underlined("%%Uabc") && mtext_underlined("\\Labc\\l"));
+    }
+
+    #[test]
+    fn inline_mtext_codes() {
+        let imported = "{\\fArial|b0|i0|c0|p34;\\H0.12;LOT 1}\\P{\\H2x;\\Ftxt.shx;BLOCK A} C:\\\\H1;";
+        assert_eq!(
+            mtext_set_font_flags(imported, Some(true), None),
+            "{\\fArial|b1|i0|c0|p34;\\H0.12;LOT 1}\\P{\\H2x;BLOCK A} C:\\\\H1;"
+        );
+        assert_eq!(mtext_set_font_flags("{\\fCalibri;x}", None, Some(true)), "{\\fCalibri|i1;x}");
+        assert_eq!(mtext_strip_fonts(imported), "{\\H0.12;LOT 1}\\P{\\H2x;BLOCK A} C:\\\\H1;");
+        assert_eq!(mtext_strip_fixed_heights(imported), "{\\fArial|b0|i0|c0|p34;LOT 1}\\P{\\H2x;\\Ftxt.shx;BLOCK A} C:\\\\H1;");
     }
 }

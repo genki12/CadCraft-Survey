@@ -536,3 +536,23 @@ fn textformat_makes_text_bold_italic_and_underlined() {
     s.execute("textformat", &json!({ "handles": [st], "bold": true })).unwrap();
     assert_eq!(get(&s, &st).0, "LiberationSans-Bold.ttf");
 }
+
+#[test]
+fn imported_mtext_with_inline_codes_takes_bold_italic_font_and_height() {
+    // Civil 3D style: the font and height are inline codes that override the style.
+    let mut s = Session::new();
+    let m = s.execute("mtext", &json!({ "at": [0, 0], "text": "{\\fArial|b0|i0|c0|p34;\\H0.12;LOT 1}", "height": 0.1 })).unwrap()["handle"].as_str().unwrap().to_string();
+    let contents = |s: &Session| {
+        let h = cadcraft_engine::doc::Handle::parse_hex(&m).unwrap();
+        match &s.doc().unwrap().entity(h).unwrap().kind {
+            EntityKind::MText(t) => (t.contents.clone(), t.height),
+            _ => unreachable!(),
+        }
+    };
+    s.execute("textformat", &json!({ "handles": [m], "bold": true, "italic": true })).unwrap();
+    assert_eq!(contents(&s).0, "{\\fArial|b1|i1|c0|p34;\\H0.12;LOT 1}");
+    s.execute("properties.set", &json!({ "handles": [m], "height": 0.2 })).unwrap();
+    assert_eq!(contents(&s), ("{\\fArial|b1|i1|c0|p34;LOT 1}".to_string(), 0.2));
+    s.execute("textfont", &json!({ "handles": [m], "font": "Carlito-Regular.ttf" })).unwrap();
+    assert_eq!(contents(&s).0, "{LOT 1}");
+}

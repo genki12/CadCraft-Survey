@@ -394,6 +394,8 @@ fn apply_kind_properties(
             }
             if let Some(x) = num("height").filter(|x| *x > 0.0) {
                 t.height = x;
+                // Fixed inline heights (imported drawings) would keep the text its old size.
+                t.contents = super::textformat::mtext_strip_fixed_heights(&t.contents);
             }
             if let Some(x) = num("width").filter(|x| *x >= 0.0) {
                 t.width = x;

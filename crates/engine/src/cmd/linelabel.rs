@@ -600,7 +600,11 @@ fn run_textfont(s: &mut Session, p: &Value) -> Result<Value> {
     for h in texts {
         d.modify_entity(h, |e| match &mut e.kind {
             EntityKind::Text(t) => t.style = style.clone(),
-            EntityKind::MText(t) => t.style = style.clone(),
+            EntityKind::MText(t) => {
+                t.style = style.clone();
+                // Inline font codes (imported drawings) would override the new font.
+                t.contents = super::textformat::mtext_strip_fonts(&t.contents);
+            }
             EntityKind::AttDef(a) => a.text.style = style.clone(),
             _ => {}
         })?;
