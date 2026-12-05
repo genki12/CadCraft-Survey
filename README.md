@@ -5,7 +5,7 @@
 <h1 align="center">CadCraft Survey</h1>
 
 <p align="center">
-  <b>Free CAD for land surveyors in Texas. Survey points, State Plane coordinates, aerial imagery and Google Earth export, in your browser or on your desktop.</b><br>
+  <b>Free CAD for land surveyors in Texas. Survey points, State Plane coordinates, TIN surfaces and contours, aerial imagery and Google Earth export, in your browser or on your desktop.</b><br>
   <sub>Based on <a href="https://github.com/storytold/cadcraft">CADCraft</a> by the ArtCraft team.</sub>
 </p>
 
@@ -42,14 +42,19 @@ hatches, text, layouts, plotting, DXF and DWG), so the drawing can be finished i
 | **Texas State Plane** | All 10 Texas zones, on NAD83 (EPSG 2275–2279) or NAD27 (EPSG 32037–32041), in US survey feet. The zone is saved in the DXF. Properties shows the cursor's and the selection's latitude and longitude, and Survey ▸ State Plane ▸ Coordinate Zone and Go To… jumps to a typed northing/easting (commas are fine) or lat/long. Projection results match PROJ to 0.01 ft. |
 | **Aerial imagery** | A live aerial background that follows the view, with no download step. You can choose Esri World Imagery (the newest) or USGS NAIP (public domain). You can also place an aerial image in the drawing so that it plots. |
 | **Import points** | Reads `Point, Northing, Easting, Elevation, Description` (PNEZD) or `Point, Latitude, Longitude, Elevation, Description` files. Fields can be separated by commas, tabs or spaces. Lat/long can be decimal degrees or degrees-minutes-seconds. Header lines are skipped and reported. |
+| **Legal descriptions** | Survey ▸ Survey Data ▸ Import Legal Description…: paste a metes-and-bounds description (or choose a PDF, scanned image, Word or text file) and it is read into courses and calls, then plotted in the drawing's zone as boundary, ties, monuments and labels, grouped and on their own layers. Check every course against the deed — the reader is a helper, not a surveyor. |
+| **KMZ / KML import** | Survey ▸ Survey Data ▸ Import KMZ/KML…: Google Earth files land in the drawing's zone — polygons and paths become polylines, placemarks become points with their names, on a layer named after the file. |
 | **Add points** | Click on the drawing or type coordinates as northing/easting or lat/long, then enter the elevation and description. Points are numbered automatically. |
 | **Point blocks** | Each point is a block with number, elevation and description attributes on their own layers (PNTS, PNT-NO, PNT-ELEV, PNT-DESC). The markers are X, circle, square and triangle, or any block in the drawing. The blocks are annotative: change the drawing scale (1" = 20', 40', 100'…) and the markers and labels resize while staying on their point. |
 | **Point List** | A table of every point: number, northing, easting, elevation, description, layer, block, latitude and longitude. Sort any column, and filter with text, `>40`, `<=45.5` or ranges like `100..200`. Selecting rows selects the points in the drawing. Zoom to them, change their layer or block, or export them. |
 | **Line and curve labels** | Choose Survey ▸ Annotate ▸ Label Lines and Arcs (or the toolbar button), then click each line, arc or polyline segment; each one is labelled as you click it (type W to label a whole polyline). Lines and straight segments get the grid bearing above and the distance below. Arcs and curved segments get radius and length above, and delta, chord bearing and chord below. Labels are annotative like the points, and they follow their linework: move or stretch a line and its label updates; erase it and the label goes too. |
 | **Fonts and text formatting** | 34 fonts are built in, so the browser version has real choices: Liberation Sans, Serif and Mono (spaced like Arial, Times New Roman and Courier New), Carlito and Caladea (spaced like Calibri and Cambria), PT Sans Narrow for tight labels, B612 (technical), Architects Daughter (hand lettering), DejaVu (wide symbol coverage) and Noto Sans, most with bold and italic. Drawings that name Arial, Times, Courier, Calibri, Cambria, Arial Narrow or Verdana are drawn with a built-in stand-in where those fonts are missing. Select any text, label or point and Properties offers Font, Bold, Italic and Underline (plus plotted text height for labels and points); with nothing selected, Text font sets the font for new text. |
-| **Survey menu** | Every survey tool is in one menu: State Plane (zone, go to coordinates), Survey Data (import, export, list and create points, KMZ), Annotate (line labels; bold, italic, underline) and Aerial Image (live background, place an image). |
+| **Survey menu** | Every survey tool is in one menu: State Plane (zone, go to coordinates), Survey Data (import, export, list and create points, legal descriptions, KMZ), Surface (TIN, contours, volumes, elevation query), Annotate (line labels; bold, italic, underline) and Aerial Image (live background, place an image). |
 | **Print to your printers** | In the Plot dialog (File > Print, Ctrl+P) choose Printer/plotter **System Printer** and press OK: the browser's print dialog opens with the sheet, listing the computer's printers (the desktop app opens the PDF in the system viewer to print). Pick *Actual size* there for a print at scale. |
 | **KMZ for Google Earth** | Points, linework, or both, for everything or only the selection. Clicking a point shows its number, northing, easting and description. Lines, polylines, arcs, circles and splines keep their CAD colours, in one folder per layer. Layers that are turned off are left out. |
+| **TIN surfaces and contours** | Survey ▸ Surface ▸ Surface: TIN and Contours… (or type `TIN` / `CONTOUR`): the drawing's survey points are triangulated (Delaunay) into a surface, drawn as a wireframe on layer `TIN`, and contoured at any interval — index contours every N intervals get a heavier lineweight on `CONTOUR-INDEX`, and elevation labels run along the contours on `CONTOUR-LBL`, turned with the line. Selected polylines can be forced in as breaklines (ridges, curbs, streams); a boundary ring keeps only the triangles inside. Surfaces are stateless: edit a point, run it again, get the new surface. |
+| **Cut and fill volumes** | Type `SURFVOL` (or the Surface window's Volume tab): exact cut and fill between the surface and a plane at a given elevation, triangle by triangle, or against a second set of points on a grid. Cubic feet and yards, acres, average depths, net. |
+| **Surface elevation at a point** | Type `TINELEV`: the surface's interpolated elevation where you need it (the triangle it falls in, barycentrically), or a clear "outside the surface". |
 
 <p align="center">
   <img src="docs/images/survey-pointlist.png" alt="The Point List window: a sortable table of survey points with number, northing, easting, elevation, description, a layer and a block drop-down per row, and latitude and longitude, with filter, zoom, CSV and KMZ buttons" width="100%">
@@ -67,7 +72,10 @@ hatches, text, layouts, plotting, DXF and DWG), so the drawing can be finished i
 4. **Draw and label:** draw linework and boundaries with the full CAD tool set, then label
    bearings, distances and curves (Survey ▸ Annotate ▸ Label Lines and Arcs) and pick fonts, bold or
    underline for notes in Properties.
-5. **Send it:** save as DXF, export the points to CSV, and export a KMZ (Survey ▸ Survey Data ▸ Export KMZ…)
+5. **Surface it:** open the Surface window (Survey ▸ Surface ▸ Surface: TIN and Contours…) and
+   draw the TIN and contours from the points; select a ridge or curb polyline first to force it in
+   as a breakline. The Volume tab reports cut and fill against a design elevation.
+6. **Send it:** save as DXF, export the points to CSV, and export a KMZ (Survey ▸ Survey Data ▸ Export KMZ…)
    for anyone who just needs to see it in Google Earth.
 
 ## Getting started
@@ -98,6 +106,11 @@ internet connection. Everything else works offline.
   the DXF.
 - KMZ linework covers lines, polylines, arcs, circles, ellipses, splines and 3D polylines. Text,
   hatches, dimensions and the contents of blocks other than survey points are not exported.
+- Surfaces: up to 10,000 points each; a boundary ring keeps triangles whose centroid falls inside
+  (an approximation at the edge, not an exact clip); breakline vertices snap to survey points
+  within 0.5 ft (the `snap` parameter) and a breakline that cannot be forced is reported, never
+  guessed; volumes against a second surface use a grid (default 100 × 100 cells) and are
+  approximate — finer with more cells; volumes against a plane are exact.
 
 ## Disclaimer
 
