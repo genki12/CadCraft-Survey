@@ -32,6 +32,7 @@ mod mleader_edit;
 mod modify;
 pub mod points;
 pub mod survey_in;
+pub mod survey_surface;
 pub mod textformat;
 pub(crate) use modify::Erased;
 mod modify2;
@@ -187,6 +188,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(points::specs());
         v.extend(kmz::specs());
         v.extend(survey_in::specs());
+        v.extend(survey_surface::specs());
         v.extend(linelabel::specs());
         v.extend(textformat::specs());
         v.extend(file::alias_specs());
