@@ -68,7 +68,9 @@ impl Bridge {
     pub fn listen(&self, inbox: crate::upload::Inbox) {
         self.host.listen(move |message| {
             if let Message::Open { name, data } = message {
-                receive_open(&name, &data, &inbox);
+                // The crate sends `None` when the page sent no name (or one that cleans to
+                // nothing): the same "document" name a blank one used to arrive as.
+                receive_open(name.as_deref().unwrap_or("document"), &data, &inbox);
             }
         });
     }

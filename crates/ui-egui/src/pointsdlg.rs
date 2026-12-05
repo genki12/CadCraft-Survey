@@ -57,7 +57,7 @@ fn scale_label(name: &str) -> String {
 fn scale_rows(ui: &mut egui::Ui, p: &mut PointsState, current: &(String, f64)) {
     ui.horizontal(|ui| {
         ui.label(crate::tl!("Drawing scale"));
-        craft_ui::ComboBox::from_id_salt("pts_scale").selected_text(scale_label(&current.0)).width(110.0).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("pts_scale").selected_text(scale_label(&current.0)).width(110.0).show_ui(ui, |ui| {
             for n in SCALES {
                 let name = format!("1:{n}");
                 if ui.selectable_label(current.0 == name, scale_label(&name)).clicked() {

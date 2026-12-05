@@ -183,7 +183,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
                 ui.label(crate::tl!("Filter"));
                 let cur =
                     if st.filter_col == 0 { crate::tl!("All columns").to_string() } else { crate::i18n::t(COLUMNS[st.filter_col - 1]).to_string() };
-                craft_ui::ComboBox::from_id_salt("pl_filter_col").selected_text(cur).width(120.0).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("pl_filter_col").selected_text(cur).width(120.0).show_ui(ui, |ui| {
                     ui.selectable_value(&mut st.filter_col, 0, crate::tl!("All columns"));
                     for (i, c) in COLUMNS.iter().enumerate() {
                         ui.selectable_value(&mut st.filter_col, i + 1, crate::i18n::t(c));
@@ -271,7 +271,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
                         for c in 0..COLUMNS.len() {
                             let (_, resp) = row.col(|ui| match c {
                                 5 if !r.p.block.is_empty() => {
-                                    craft_ui::ComboBox::from_id_salt(("pl_layer", handle.0))
+                                    egui::ComboBox::from_id_salt(("pl_layer", handle.0))
                                         .selected_text(&r.p.layer)
                                         .width(ui.available_width())
                                         .show_ui(ui, |ui| {
@@ -283,7 +283,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
                                         });
                                 }
                                 6 if !r.p.block.is_empty() => {
-                                    craft_ui::ComboBox::from_id_salt(("pl_block", handle.0))
+                                    egui::ComboBox::from_id_salt(("pl_block", handle.0))
                                         .selected_text(block_label(&r.p.block))
                                         .width(ui.available_width())
                                         .show_ui(ui, |ui| {

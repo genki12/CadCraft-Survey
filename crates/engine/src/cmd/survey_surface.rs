@@ -1244,6 +1244,8 @@ fn place_labels(s: &mut Session, line: &ContrLine, elev: f64, o: &ContourOpts<'_
             style: o.style.into(),
             halign: HAlign::Center,
             valign: VAlign::Middle,
+            backwards: false,
+            upside_down: false,
         }))?;
         on_layer(s, h, L_CONTOUR_LBL.0)?;
         out.handles.push(h);

@@ -246,6 +246,8 @@ fn text(at: Vec3, height: f64, value: &str, style: &str) -> Text {
         style: style.into(),
         halign: HAlign::Left,
         valign: VAlign::Baseline,
+        backwards: false,
+        upside_down: false,
     }
 }
 

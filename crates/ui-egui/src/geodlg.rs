@@ -230,7 +230,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
         |ui| {
             ui.heading(crate::tl!("Coordinate system"));
             let shown = current.map_or_else(|| crate::tl!("None").to_string(), |z| z.label());
-            craft_ui::ComboBox::from_id_salt("geo_zone").width(330.0).selected_text(shown).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("geo_zone").width(330.0).selected_text(shown).show_ui(ui, |ui| {
                 if ui.selectable_label(current.is_none(), crate::tl!("None")).clicked() {
                     action = Some(("geographiclocation", json!({ "clear": true })));
                 }

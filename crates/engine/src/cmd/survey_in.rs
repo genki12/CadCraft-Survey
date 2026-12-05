@@ -97,6 +97,8 @@ fn text_kind(at: Vec2, height: f64, value: &str, style: &str, centered: bool) ->
         style: style.into(),
         halign: if centered { HAlign::Center } else { HAlign::Left },
         valign: if centered { VAlign::Middle } else { VAlign::Baseline },
+        backwards: false,
+        upside_down: false,
     })
 }
 

@@ -245,6 +245,8 @@ fn text(at: Vec3, rotation: f64, value: &str, style: &str, valign: VAlign) -> Te
         style: style.into(),
         halign: HAlign::Center,
         valign,
+        backwards: false,
+        upside_down: false,
     }
 }
 
