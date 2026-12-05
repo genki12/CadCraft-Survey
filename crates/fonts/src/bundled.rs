@@ -122,7 +122,14 @@ fn split_style(font: &str) -> (String, bool, bool) {
     let stem = font.trim();
     let stem = std::path::Path::new(stem).file_stem().map_or_else(|| stem.to_string(), |s| s.to_string_lossy().to_string());
     let lower = stem.to_ascii_lowercase();
-    for (suffix, b, i) in [("-bolditalic", true, true), ("-boldoblique", true, true), ("-bold", true, false), ("-italic", false, true), ("-oblique", false, true), ("-regular", false, false)] {
+    for (suffix, b, i) in [
+        ("-bolditalic", true, true),
+        ("-boldoblique", true, true),
+        ("-bold", true, false),
+        ("-italic", false, true),
+        ("-oblique", false, true),
+        ("-regular", false, false),
+    ] {
         if lower.ends_with(suffix) {
             return (stem[..stem.len() - suffix.len()].to_string(), b, i);
         }
@@ -218,7 +225,10 @@ mod tests {
         assert_eq!(alias("romans"), None);
         assert_eq!(alias("calibri"), Some("carlito-regular"));
         assert_eq!(alias("CAMBRIAZ"), Some("caladea-bolditalic"));
-        for a in ["arial", "arialbd", "ariali", "arialbi", "times", "timesbd", "timesi", "timesbi", "cour", "courbd", "couri", "courbi", "calibri", "calibrib", "calibrii", "calibriz", "cambria", "cambriab", "cambriai", "cambriaz", "arialn", "arialnb", "verdana", "verdanab"] {
+        for a in [
+            "arial", "arialbd", "ariali", "arialbi", "times", "timesbd", "timesi", "timesbi", "cour", "courbd", "couri", "courbi", "calibri",
+            "calibrib", "calibrii", "calibriz", "cambria", "cambriab", "cambriai", "cambriaz", "arialn", "arialnb", "verdana", "verdanab",
+        ] {
             assert!(alias(a).and_then(by_stem).is_some(), "{a}");
         }
     }

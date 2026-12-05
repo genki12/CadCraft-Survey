@@ -148,7 +148,8 @@ fn styled(s: &mut Session, style: &str, bold: Option<bool>, italic: Option<bool>
     if (b, i) == (b0, i0) {
         return Ok(None);
     }
-    let face = variant(&font, b, i).or_else(|| variant("LiberationSans-Regular.ttf", b, i)).ok_or_else(|| bad("textformat", "no font face for that"))?;
+    let face =
+        variant(&font, b, i).or_else(|| variant("LiberationSans-Regular.ttf", b, i)).ok_or_else(|| bad("textformat", "no font face for that"))?;
     Ok(Some(style_named_for_font(s, &face, "FONT")?))
 }
 
@@ -253,10 +254,7 @@ mod tests {
     #[test]
     fn inline_mtext_codes() {
         let imported = "{\\fArial|b0|i0|c0|p34;\\H0.12;LOT 1}\\P{\\H2x;\\Ftxt.shx;BLOCK A} C:\\\\H1;";
-        assert_eq!(
-            mtext_set_font_flags(imported, Some(true), None),
-            "{\\fArial|b1|i0|c0|p34;\\H0.12;LOT 1}\\P{\\H2x;BLOCK A} C:\\\\H1;"
-        );
+        assert_eq!(mtext_set_font_flags(imported, Some(true), None), "{\\fArial|b1|i0|c0|p34;\\H0.12;LOT 1}\\P{\\H2x;BLOCK A} C:\\\\H1;");
         assert_eq!(mtext_set_font_flags("{\\fCalibri;x}", None, Some(true)), "{\\fCalibri|i1;x}");
         assert_eq!(mtext_strip_fonts(imported), "{\\H0.12;LOT 1}\\P{\\H2x;BLOCK A} C:\\\\H1;");
         assert_eq!(mtext_strip_fixed_heights(imported), "{\\fArial|b0|i0|c0|p34;LOT 1}\\P{\\H2x;\\Ftxt.shx;BLOCK A} C:\\\\H1;");

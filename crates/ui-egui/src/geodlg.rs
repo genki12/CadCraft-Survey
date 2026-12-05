@@ -251,13 +251,17 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
             ui.add_enabled_ui(current.is_some(), |ui| {
                 // Fixed widths so the two rows line up and the numbers stay readable.
                 let label = |ui: &mut egui::Ui, t: &str| ui.add_sized([58.0, 20.0], egui::Label::new(crate::i18n::t(t)));
-                let field = |ui: &mut egui::Ui, v: &mut String, hint: &str| ui.add_sized([118.0, 20.0], egui::TextEdit::singleline(v).hint_text(hint));
+                let field =
+                    |ui: &mut egui::Ui, v: &mut String, hint: &str| ui.add_sized([118.0, 20.0], egui::TextEdit::singleline(v).hint_text(hint));
                 ui.horizontal(|ui| {
                     label(ui, "Northing");
                     field(ui, &mut app.geo.north, "13841700.00");
                     label(ui, "Easting");
                     field(ui, &mut app.geo.east, "3120000.00");
-                    goto_ne = ui.button(crate::tl!("Go")).on_hover_text(crate::tl!("Centre the view on this northing and easting (US survey feet in the zone)")).clicked();
+                    goto_ne = ui
+                        .button(crate::tl!("Go"))
+                        .on_hover_text(crate::tl!("Centre the view on this northing and easting (US survey feet in the zone)"))
+                        .clicked();
                 });
                 ui.horizontal(|ui| {
                     label(ui, "Lat");

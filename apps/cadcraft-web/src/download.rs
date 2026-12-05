@@ -68,9 +68,7 @@ pub fn print_pdf(bytes: &[u8]) -> Result<(), String> {
         .map_err(|_| "could not create a print frame".to_string())?;
     frame.set_id(PRINT_FRAME_ID);
     // Off screen but laid out: some browsers do not load or print a `display:none` frame.
-    frame
-        .set_attribute("style", "position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none")
-        .map_err(js_error)?;
+    frame.set_attribute("style", "position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none").map_err(js_error)?;
     let target = frame.clone();
     let onload = wasm_bindgen::closure::Closure::once_into_js(move || {
         // The PDF viewer inside the frame needs a moment after `load` before it can print.
