@@ -248,7 +248,10 @@ fn kmzexport_points_linework_and_selection() {
     assert!(kml.contains("<name>1</name>") && kml.contains("-95.37000000,29.76000000,0"), "{kml}");
     assert!(kml.contains("<Data name=\"Description\"><displayName>Description</displayName><value>IRF &amp; CAP</value></Data>"), "{kml}");
     assert!(kml.contains("<Data name=\"Northing\">") && kml.contains("<Data name=\"Easting\">"), "{kml}");
-    assert!(!kml.contains("<Data name=\"Elevation\">") && !kml.contains("<Data name=\"Layer\">") && !kml.contains("Latitude"), "only number, N, E, description");
+    assert!(
+        !kml.contains("<Data name=\"Elevation\">") && !kml.contains("<Data name=\"Layer\">") && !kml.contains("Latitude"),
+        "only number, N, E, description"
+    );
     assert!(kml.contains("<td><b>Description</b></td><td>IRF &amp; CAP</td>"), "{kml}");
     if std::env::var("CADCRAFT_KML_PRINT").is_ok() {
         println!("{kml}");
@@ -314,7 +317,14 @@ fn linelabel_labels_lines_arcs_and_segments_and_follows_edits() {
     s.execute("linelabel", &json!({ "handles": [line.hex()] })).unwrap();
     assert_eq!(labels(&s).len(), 4);
     // Move the line: the update follows it; erase the arc: its label goes.
-    s.doc_mut().unwrap().modify_entity(line, |e| if let EntityKind::Line(l) = &mut e.kind { l.b = Vec3::new(1000.0, 900.0, 0.0) }).unwrap();
+    s.doc_mut()
+        .unwrap()
+        .modify_entity(line, |e| {
+            if let EntityKind::Line(l) = &mut e.kind {
+                l.b = Vec3::new(1000.0, 900.0, 0.0)
+            }
+        })
+        .unwrap();
     s.doc_mut().unwrap().remove_entity(arc);
     let r = s.execute("linelabel.update", &json!({})).unwrap();
     assert_eq!((r["updated"].as_u64(), r["removed"].as_u64()), (Some(1), Some(1)), "{r}");
@@ -331,9 +341,7 @@ fn linelabel_command_then_pick_labels_each_pick() {
     s.execute("setvar", &json!({ "name": "OSMODE", "value": 0 })).unwrap();
     s.execute("line", &json!({ "points": [[0, 0], [100, 0]] })).unwrap();
     let pl = s.execute("pline", &json!({ "points": [[0, 50], [100, 50], [100, 150]] })).unwrap()["handle"].as_str().unwrap().to_string();
-    let count = |s: &Session| {
-        s.doc().unwrap().model.iter().filter(|e| matches!(&e.kind, EntityKind::Insert(i) if i.block == "SEG_LABEL")).count()
-    };
+    let count = |s: &Session| s.doc().unwrap().model.iter().filter(|e| matches!(&e.kind, EntityKind::Insert(i) if i.block == "SEG_LABEL")).count();
     s.execute("select", &json!({ "handles": [] })).ok();
     s.start("linelabel").unwrap();
     assert!(s.prompt_text().contains("Select line, arc or polyline segment"), "{}", s.prompt_text());
@@ -541,7 +549,10 @@ fn textformat_makes_text_bold_italic_and_underlined() {
 fn imported_mtext_with_inline_codes_takes_bold_italic_font_and_height() {
     // Civil 3D style: the font and height are inline codes that override the style.
     let mut s = Session::new();
-    let m = s.execute("mtext", &json!({ "at": [0, 0], "text": "{\\fArial|b0|i0|c0|p34;\\H0.12;LOT 1}", "height": 0.1 })).unwrap()["handle"].as_str().unwrap().to_string();
+    let m = s.execute("mtext", &json!({ "at": [0, 0], "text": "{\\fArial|b0|i0|c0|p34;\\H0.12;LOT 1}", "height": 0.1 })).unwrap()["handle"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let contents = |s: &Session| {
         let h = cadcraft_engine::doc::Handle::parse_hex(&m).unwrap();
         match &s.doc().unwrap().entity(h).unwrap().kind {
@@ -555,4 +566,58 @@ fn imported_mtext_with_inline_codes_takes_bold_italic_font_and_height() {
     assert_eq!(contents(&s), ("{\\fArial|b1|i1|c0|p34;LOT 1}".to_string(), 0.2));
     s.execute("textfont", &json!({ "handles": [m], "font": "Carlito-Regular.ttf" })).unwrap();
     assert_eq!(contents(&s).0, "{LOT 1}");
+}
+
+#[test]
+fn legalplot_draws_arcs_groups_labels_and_selects() {
+    hooks();
+    let mut s = Session::new();
+    s.execute("geographiclocation", &json!({ "epsg": 2278 })).unwrap();
+    s.execute("pointscale", &json!({ "scale": 40 })).unwrap();
+    let (x, y) = (3120000.0, 13841700.0);
+    let tract = json!({ "label": "Tract 1", "area_acres": 1.234,
+        "parcel": [[x, y, 0], [x + 300.0, y, 0.2], [x + 300.0, y + 200.0, 0], [x, y + 200.0, 0]],
+        "ties": [[x - 100.0, y - 50.0, 0], [x, y, 0]],
+        "monuments": [[x, y, "5/8\" iron rod found"]] });
+    let r = s.execute("legalplot", &json!({ "tracts": [tract.clone()] })).unwrap();
+    assert_eq!(r["groups"].as_array().map(Vec::len), Some(1));
+    assert_eq!(r["first"], json!([x - 100.0, y - 50.0]), "the commencing courses start the description");
+    let hs = r["handles"].as_array().unwrap().len();
+    assert!(hs >= 8, "boundary, tie, area text x2, monument circle+text, labels: {hs}");
+    assert_eq!(s.selection().len(), hs, "the plot is left selected");
+    let d = s.doc().unwrap();
+    let bdy = s.selection().into_iter().filter_map(|h| d.entity(h)).find(|e| e.common.layer == "LEGAL-BDY").unwrap();
+    match &bdy.kind {
+        EntityKind::LwPolyline(p) => assert!(p.closed && (p.vertices[1].bulge - 0.2).abs() < 1e-12, "arcs stay arcs"),
+        k => panic!("{k:?}"),
+    }
+    assert!(s.selection().iter().filter_map(|h| d.entity(*h)).any(|e| e.common.layer == "LINE-LABEL"), "bearings and distances labelled");
+    // Placed elsewhere: the first point moves to `at`.
+    let r = s.execute("legalplot", &json!({ "tracts": [tract], "at": [100, 200], "labels": false })).unwrap();
+    assert_eq!(r["first"], json!([100.0, 200.0]));
+    assert!(s.execute("legalplot", &json!({ "tracts": [] })).is_err());
+}
+
+#[test]
+fn kmzimport_reads_back_our_own_export() {
+    hooks();
+    let mut s = Session::new();
+    s.execute("geographiclocation", &json!({ "epsg": 2278 })).unwrap();
+    s.execute("pline", &json!({ "points": [[3120000, 13841700], [3120100, 13841700], [3120100, 13841800]], "closed": true })).unwrap();
+    s.execute("pointimport", &json!({ "text": "1,13841753.5047,3120040.1766,45.2,IRF\n" })).unwrap();
+    let dir = std::env::temp_dir().join(format!("cadcraft-kmzin-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("site.kmz");
+    s.execute("kmzexport", &json!({ "path": path.to_string_lossy() })).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let mut t = Session::new();
+    assert!(t.execute("kmzimport", &json!({ "data": base64_encode(&bytes) })).is_err(), "needs a zone");
+    t.execute("geographiclocation", &json!({ "epsg": 2278 })).unwrap();
+    let r = t.execute("kmzimport", &json!({ "data": base64_encode(&bytes), "name": "site.kmz" })).unwrap();
+    assert_eq!(r["layer"], "KML-site");
+    assert_eq!(r["points"].as_u64(), Some(1));
+    assert_eq!(r["paths"].as_u64().unwrap() + r["polygons"].as_u64().unwrap(), 1);
+    let b: Vec<f64> = r["bounds"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    assert!((b[0] - 3120000.0).abs() < 0.01 && (b[3] - 13841800.0).abs() < 0.01, "{b:?}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

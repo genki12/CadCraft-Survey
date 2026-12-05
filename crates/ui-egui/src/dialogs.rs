@@ -10,6 +10,7 @@ use crate::theme::Tokens;
 
 pub fn show(app: &mut CadApp, ctx: &egui::Context) {
     crate::geodlg::tick(app, ctx);
+    crate::importdlg::tick(app, ctx);
     crate::mtext_editor::show(app, ctx);
     crate::quick::quick_properties(app, ctx);
     let Some(d) = app.ui.dialog.clone() else { return };
@@ -31,6 +32,7 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
         "points" => crate::pointsdlg::dialog(app, ctx, &mut open),
         "pointlist" => crate::pointlist::dialog(app, ctx, &mut open),
         "kmz" => crate::kmzdlg::dialog(app, ctx, &mut open),
+        "import" => crate::importdlg::dialog(app, ctx, &mut open),
         "preview" => crate::exchange::dialog(app, ctx, &mut open),
         "commands" => commands(app, ctx, &mut open),
         "blocks" => blocks(app, ctx, &mut open),

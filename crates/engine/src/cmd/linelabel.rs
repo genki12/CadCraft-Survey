@@ -17,8 +17,8 @@ use cadcraft_doc::{Attrib, Block, Common, Entity, EntityKind, HAlign, Handle, In
 use cadcraft_geom::{Vec2, Vec3};
 use serde_json::{Value, json};
 
-use super::points::{PAPER_HEIGHT, all_scales, ensure_layer};
 use super::curves::pick_at;
+use super::points::{PAPER_HEIGHT, all_scales, ensure_layer};
 use super::{CommandSpec, bad};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{Result, Session};
@@ -71,9 +71,19 @@ pub fn is_label(i: &Insert) -> bool {
 /// A piece of linework to label.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Seg {
-    Line { a: Vec2, b: Vec2 },
+    Line {
+        a: Vec2,
+        b: Vec2,
+    },
     /// From `a` to `b` around `center`, `ccw` or clockwise, sweeping `delta` radians (0 < delta < 2π).
-    Arc { a: Vec2, b: Vec2, center: Vec2, radius: f64, delta: f64, ccw: bool },
+    Arc {
+        a: Vec2,
+        b: Vec2,
+        center: Vec2,
+        radius: f64,
+        delta: f64,
+        ccw: bool,
+    },
 }
 
 impl Seg {
@@ -338,7 +348,7 @@ fn nearest_segment(segs: &[Seg], p: Vec2) -> usize {
     segs.iter().enumerate().min_by(|x, y| dist(x.1).total_cmp(&dist(y.1))).map_or(0, |(i, _)| i)
 }
 
-fn run_linelabel(s: &mut Session, p: &Value) -> Result<Value> {
+pub(crate) fn run_linelabel(s: &mut Session, p: &Value) -> Result<Value> {
     let handles: Vec<Handle> = match p.get("handles").and_then(Value::as_array) {
         Some(a) => a.iter().filter_map(|v| v.as_str().and_then(Handle::parse_hex)).collect(),
         None => s.selection(),
@@ -398,11 +408,7 @@ impl Interactive for LabelM {
         Ok(Step::Continue)
     }
     fn prompt(&self, _s: &Session) -> Prompt {
-        let msg = if self.whole {
-            "Select line, arc or polyline to label (whole polyline)"
-        } else {
-            "Select line, arc or polyline segment to label"
-        };
+        let msg = if self.whole { "Select line, arc or polyline to label (whole polyline)" } else { "Select line, arc or polyline segment to label" };
         Prompt::new(msg, Accept::POINT).kw(&[if self.whole { "Segment" } else { "Whole" }])
     }
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
@@ -483,7 +489,10 @@ fn refresh(d: &mut cadcraft_doc::Drawing, dec: Option<usize>, follow: impl Fn(Ha
             Some(seg) => {
                 let style = i.attribs.first().map_or(style.as_str(), |a| a.text.style.as_str());
                 let new = label_insert(&seg, h, n, dec.unwrap_or_else(|| decimals_of(i)), style, PAPER_HEIGHT);
-                if new.insert != i.insert || new.rotation != i.rotation || new.attribs.iter().zip(&i.attribs).any(|(x, y)| x.text.value != y.text.value) {
+                if new.insert != i.insert
+                    || new.rotation != i.rotation
+                    || new.attribs.iter().zip(&i.attribs).any(|(x, y)| x.text.value != y.text.value)
+                {
                     changes.push((e.handle, Some(new)));
                 }
             }
@@ -501,7 +510,11 @@ fn refresh(d: &mut cadcraft_doc::Drawing, dec: Option<usize>, follow: impl Fn(Ha
             if let EntityKind::Insert(i) = &mut e.kind {
                 // Keep the layers, props and height the user gave the label's text.
                 // Keep underlining (TEXTFORMAT) too.
-                let props: Vec<_> = i.attribs.iter().map(|a| (a.tag.clone(), a.props.clone(), a.text.height, super::textformat::text_underlined(&a.text.value))).collect();
+                let props: Vec<_> = i
+                    .attribs
+                    .iter()
+                    .map(|a| (a.tag.clone(), a.props.clone(), a.text.height, super::textformat::text_underlined(&a.text.value)))
+                    .collect();
                 let mut new = new;
                 for a in &mut new.attribs {
                     if let Some((_, pr, ht, u)) = props.iter().find(|(t, ..)| t.eq_ignore_ascii_case(&a.tag)) {
@@ -563,7 +576,8 @@ pub(crate) fn style_named_for_font(s: &mut Session, font: &str, prefix: &str) ->
         return Ok(t.name.clone());
     }
     let stem = std::path::Path::new(font).file_stem().map_or_else(|| font.to_string(), |f| f.to_string_lossy().to_string());
-    let name: String = format!("{prefix}-{stem}").chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).take(60).collect();
+    let name: String =
+        format!("{prefix}-{stem}").chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).take(60).collect();
     // STYLE makes the new style current; new text keeps the style the user chose.
     let current = s.doc()?.header.str("TEXTSTYLE", "Standard");
     s.execute("style", &json!({ "name": name, "font": font }))?;
@@ -587,7 +601,8 @@ fn run_textfont(s: &mut Session, p: &Value) -> Result<Value> {
         let d = s.doc()?;
         let kind = |h: &Handle| d.entity(*h).map(|e| &e.kind);
         let labels = handles.iter().copied().filter(|h| matches!(kind(h), Some(EntityKind::Insert(i)) if is_labelled(i))).collect();
-        let texts = handles.iter().copied().filter(|h| matches!(kind(h), Some(EntityKind::Text(_) | EntityKind::MText(_) | EntityKind::AttDef(_)))).collect();
+        let texts =
+            handles.iter().copied().filter(|h| matches!(kind(h), Some(EntityKind::Text(_) | EntityKind::MText(_) | EntityKind::AttDef(_)))).collect();
         (labels, texts)
     };
     let mut changed = 0;
@@ -625,7 +640,11 @@ fn run_labelstyle(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let height = match p.get("height") {
         None | Some(Value::Null) => None,
-        Some(v) => Some(v.as_f64().filter(|h| h.is_finite() && *h > 0.0 && *h <= 10.0).ok_or_else(|| bad("labelstyle", "`height` must be a number of inches, over 0"))?),
+        Some(v) => Some(
+            v.as_f64()
+                .filter(|h| h.is_finite() && *h > 0.0 && *h <= 10.0)
+                .ok_or_else(|| bad("labelstyle", "`height` must be a number of inches, over 0"))?,
+        ),
     };
     let style = match (p.get("font").and_then(Value::as_str), p.get("style").and_then(Value::as_str)) {
         (Some(f), _) => Some(style_for_font(s, f)?),
@@ -715,7 +734,8 @@ mod tests {
 
     #[test]
     fn curve_text() {
-        let seg = Seg::Arc { a: Vec2::new(10.0, 0.0), b: Vec2::new(0.0, 10.0), center: Vec2::new(0.0, 0.0), radius: 10.0, delta: PI / 2.0, ccw: true };
+        let seg =
+            Seg::Arc { a: Vec2::new(10.0, 0.0), b: Vec2::new(0.0, 10.0), center: Vec2::new(0.0, 0.0), radius: 10.0, delta: PI / 2.0, ccw: true };
         let (a, b) = label_text(&seg, 2);
         assert_eq!(a, "R=10.00' L=15.71'");
         assert_eq!(b, "Δ=90°00'00\" CB=N 45°00'00\" W C=14.14'");

@@ -34,6 +34,7 @@ pub mod dialogs;
 pub mod docking;
 pub mod fault;
 pub mod geodlg;
+pub mod importdlg;
 pub mod kmzdlg;
 pub mod pointlist;
 pub mod pointsdlg;
@@ -302,6 +303,7 @@ pub struct CadApp {
     pub point_list: pointlist::PointListState,
     /// Export KMZ window ([`kmzdlg`]).
     pub kmz: kmzdlg::KmzState,
+    pub import: importdlg::ImportState,
     /// Desktop HID status and navigation preferences; the web host supplies no HID backend.
     pub spacemouse: spacemouse::State,
     /// Calculator data shared by its floating and docked views; durable fields live in prefs.
@@ -403,6 +405,7 @@ impl CadApp {
             points: pointsdlg::PointsState::default(),
             point_list: pointlist::PointListState::default(),
             kmz: kmzdlg::KmzState::default(),
+            import: importdlg::ImportState::default(),
             spacemouse: spacemouse::State::default(),
             quickcalc: palettes::quickcalc::State::default(),
             cmd: cmdline::CmdLine::default(),

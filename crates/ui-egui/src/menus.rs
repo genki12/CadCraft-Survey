@@ -138,6 +138,8 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.dialog.pointlist", "List Points...", &["Survey", "Survey Data", "List Points..."], None),
     ("ui.points.add", "Create Points...", &["Survey", "Survey Data", "Create Points..."], None),
     ("ui.dialog.kmz", "Export KMZ (Google Earth)...", &["Survey", "Survey Data", "Export KMZ (Google Earth)..."], None),
+    ("ui.import.legal", "Import Legal Description...", &["Survey", "Survey Data", "Import Legal Description..."], None),
+    ("ui.import.kmz", "Import KMZ/KML (Google Earth)...", &["Survey", "Survey Data", "Import KMZ/KML (Google Earth)..."], None),
     ("ui.linelabel", "Label Lines and Arcs", &["Survey", "Annotate", "Label Lines and Arcs"], None),
     ("ui.linelabel.update", "Update Line Labels", &["Survey", "Annotate", "Update Line Labels"], None),
     ("ui.text.bold", "Bold (selected text)", &["Survey", "Annotate", "Bold (selected text)"], None),
@@ -189,6 +191,16 @@ fn run_survey_command(app: &mut CadApp, id: &str, params: &Value) -> Option<Resu
                 _ => 0,
             };
             app.ui.dialog = Some("points".into());
+            Ok(Value::Null)
+        }
+        "ui.import.legal" | "ui.import.kmz" => {
+            app.import.tab = usize::from(id == "ui.import.kmz");
+            app.ui.dialog = Some("import".into());
+            Ok(Value::Null)
+        }
+        "legalplot" | "plotlegal" | "legalimport" | "kmzimport" | "importkmz" | "kmlimport" | "importkml" if params.is_null() => {
+            app.import.tab = usize::from(!id.contains("legal"));
+            app.ui.dialog = Some("import".into());
             Ok(Value::Null)
         }
         "ui.dialog.pointlist" => {
