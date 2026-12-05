@@ -140,6 +140,10 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.dialog.kmz", "Export KMZ (Google Earth)...", &["Survey", "Survey Data", "Export KMZ (Google Earth)..."], None),
     ("ui.import.legal", "Import Legal Description...", &["Survey", "Survey Data", "Import Legal Description..."], None),
     ("ui.import.kmz", "Import KMZ/KML (Google Earth)...", &["Survey", "Survey Data", "Import KMZ/KML (Google Earth)..."], None),
+    ("ui.dialog.surface", "Surface: TIN and Contours...", &["Survey", "Surface", "Surface: TIN and Contours..."], None),
+    ("ui.surface.tin", "Build TIN", &["Survey", "Surface", "Build TIN"], None),
+    ("ui.surface.contour", "Draw Contours...", &["Survey", "Surface", "Draw Contours..."], None),
+    ("ui.surface.volume", "Surface Volume (Cut/Fill)...", &["Survey", "Surface", "Surface Volume (Cut/Fill)..."], None),
     ("ui.linelabel", "Label Lines and Arcs", &["Survey", "Annotate", "Label Lines and Arcs"], None),
     ("ui.linelabel.update", "Update Line Labels", &["Survey", "Annotate", "Update Line Labels"], None),
     ("ui.text.bold", "Bold (selected text)", &["Survey", "Annotate", "Bold (selected text)"], None),
@@ -196,6 +200,18 @@ fn run_survey_command(app: &mut CadApp, id: &str, params: &Value) -> Option<Resu
         "ui.import.legal" | "ui.import.kmz" => {
             app.import.tab = usize::from(id == "ui.import.kmz");
             app.ui.dialog = Some("import".into());
+            Ok(Value::Null)
+        }
+        "ui.dialog.surface" | "ui.surface.tin" | "ui.surface.contour" | "ui.surface.volume" => {
+            app.surface.tab = usize::from(id == "ui.surface.volume");
+            app.ui.dialog = Some("surface".into());
+            Ok(Value::Null)
+        }
+        "tin" | "maketin" | "buildtin" | "contour" | "contours" | "surfvol" | "earthwork" | "cutfill" | "tinelev" | "surfelev"
+            if params.is_null() =>
+        {
+            app.surface.tab = usize::from(matches!(id, "surfvol" | "earthwork" | "cutfill"));
+            app.ui.dialog = Some("surface".into());
             Ok(Value::Null)
         }
         "legalplot" | "plotlegal" | "legalimport" | "kmzimport" | "importkmz" | "kmlimport" | "importkml" if params.is_null() => {

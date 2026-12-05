@@ -153,6 +153,8 @@ pub enum Icon {
     PointList,
     /// KMZ export (a map pin over a path).
     Kmz,
+    /// Surface tools (nested contour rings around a survey point).
+    Surface,
     /// Line labels (a slanted line with bearing text above and below it).
     LineLabel,
     Distance,
@@ -474,6 +476,20 @@ fn paint_draw_tools(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32, dim: bool
             pen.la(14.0, 3.0, 14.0, 11.0);
             pen.arrow_tip(14.0, 11.0, 0.0, 1.0, a);
             pen.poly(&[(9.0, 3.0), (19.0, 3.0)], false, b);
+        }
+        Surface => {
+            // Three wavy contour rings closing on a survey point at the centre.
+            for (r, c) in [(9.0, b), (6.0, b), (3.2, a)] {
+                let pts: Vec<(f32, f32)> = (0..20)
+                    .map(|i| {
+                        let ang = (i as f32 / 20.0) * std::f32::consts::TAU;
+                        let rr = r * (1.0 + 0.16 * (ang * 2.0).sin() + 0.08 * (ang * 3.0 + 1.0).cos());
+                        (12.0 + rr * ang.cos(), 12.0 + rr * ang.sin())
+                    })
+                    .collect();
+                pen.poly(&pts, true, c);
+            }
+            pen.dot(12.0, 12.0);
         }
         Aerial => {
             pen.rect(3.0, 4.0, 18.0, 16.0, b);

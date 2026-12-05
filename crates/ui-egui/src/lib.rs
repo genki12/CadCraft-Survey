@@ -69,6 +69,8 @@ pub mod plotstyles;
 pub mod quick;
 pub mod save_loss;
 pub mod shortcut_menus;
+// The Surface window: TIN, contours, volumes and surface elevations.
+pub mod surfacedlg;
 pub mod theme;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod updates_ui;
@@ -303,6 +305,8 @@ pub struct CadApp {
     pub point_list: pointlist::PointListState,
     /// Export KMZ window ([`kmzdlg`]).
     pub kmz: kmzdlg::KmzState,
+    /// Surface window: TIN, contours, volumes ([`surfacedlg`]).
+    pub surface: surfacedlg::SurfaceState,
     pub import: importdlg::ImportState,
     /// Desktop HID status and navigation preferences; the web host supplies no HID backend.
     pub spacemouse: spacemouse::State,
@@ -405,6 +409,7 @@ impl CadApp {
             points: pointsdlg::PointsState::default(),
             point_list: pointlist::PointListState::default(),
             kmz: kmzdlg::KmzState::default(),
+            surface: surfacedlg::SurfaceState::default(),
             import: importdlg::ImportState::default(),
             spacemouse: spacemouse::State::default(),
             quickcalc: palettes::quickcalc::State::default(),

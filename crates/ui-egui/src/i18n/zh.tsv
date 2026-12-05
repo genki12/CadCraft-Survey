@@ -1528,3 +1528,42 @@ menu	View	视图
 	Import KMZ/KML (Google Earth)	导入 KMZ/KML（谷歌地球）
 	Plot Legal Description	绘制地契描述
 	Import Survey Data	导入测量数据
+	Surface	曲面
+	Surface: TIN and Contours...	曲面：TIN 与等高线...
+	Surface: TIN, Contours, Volumes	曲面：TIN、等高线、体积
+	Build TIN	构建 TIN
+	Draw Contours...	绘制等高线...
+	Draw Contours	绘制等高线
+	Surface Volume (Cut/Fill)...	曲面体积（挖方/填方）...
+	No survey points in the drawing yet: import them first (Survey ▸ Survey Data ▸ Import Points...).	图中还没有测量点：请先导入（测量 ▸ 测量数据 ▸ 导入点...）。
+	The surface is built from the drawing's {n} survey points. Edit a point and run it again for the new surface.	曲面由图中的 {n} 个测量点构建。编辑某个点后重新运行即可得到新曲面。
+	Draw the TIN wireframe (triangles on layer TIN)	绘制 TIN 线框（TIN 图层上的三角形）
+	Put the results in a group	将结果放入组
+	Use the selected polylines as breaklines ({n} selected)	将所选多段线用作breakline（已选 {n} 条）
+	Contours	等高线
+	Interval	间距
+	Index contour every	计曲线每
+	 intervals (0 = off)	 条间距为计曲线（0 = 关闭）
+	heavier line on CONTOUR-INDEX	CONTOUR-INDEX 上的加粗线
+	Index contours get a heavier lineweight and their own layer.	计曲线使用更粗的线宽和单独的图层。
+	Elevation labels along the contours	沿等高线的高程标注
+	Label spacing	标注间距
+	Height on paper	纸面高度
+	Triangulate the points and draw the wireframe (command TIN)	对点做三角网并绘制线框（命令 TIN）
+	Contour the surface at the interval above (command CONTOUR)	按上面的间距绘制曲面等高线（命令 CONTOUR）
+	Elevation at	某点高程
+	Query	查询
+	The surface's interpolated elevation there (command TINELEV)	该点处曲面的内插高程（命令 TINELEV）
+	easting	东坐标
+	northing	北坐标
+	Cut and fill between the surface (the drawing's survey points) and a reference: a plane at an elevation, or a second surface you paste in.	曲面（图中的测量点）与参考面之间的挖方和填方：指定标高的平面，或粘贴的第二个曲面。
+	Reference plane at an elevation	参考平面（指定标高）
+	Second surface (pasted points)	第二个曲面（粘贴的点）
+	One point per line: x y z (easting northing elevation); # lines are ignored.	每行一个点：x y z（东坐标 北坐标 高程）；以 # 开头的行忽略。
+	Grid cells per side	每边网格单元数
+	(more cells: finer, slower)	（单元越多：越精细、越慢）
+	Compute Volume	计算体积
+	Cut and fill in cubic and cubic yards (command SURFVOL)	以立方英尺和立方码计算挖方和填方（命令 SURFVOL）
+	Build TIN (Surface)	构建 TIN（曲面）
+	Surface Elevation at a Point	某点处曲面高程
+	Surface Volume (Cut/Fill)	曲面体积（挖方/填方）
